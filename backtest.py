@@ -349,6 +349,8 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
         raw["average_trade"], raw["max_losing_streak"], raw["exposure_pct"],
         raw["risk_adjusted_performance"], rating, label, breakdown,
     )
+    max_per_asset_setting = (strategy.manifest.parameters.get("max_trades_per_asset") or {}).get("default")
+    max_per_asset = int(max_per_asset_setting) if max_per_asset_setting is not None else None
     strategy_filters = {}
     for signal in signals:
         for key, value in (signal.metadata or {}).items():
