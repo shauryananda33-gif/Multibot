@@ -1,3 +1,21 @@
+## 2026-11-28 (Session 5) — Backtest Backend Correctness Repair
+
+### Summary
+- Rebuilt the historical simulator around causal execution: a signal confirmed from the previous completed candle fills at the next candle open, and stop/target checks include that entry candle.
+- Added gap-aware fills and conservative stop-loss-first handling when OHLC data shows both stop and target touched in one candle.
+- Preserved all generated signals while a position is open; overlapping trade execution remains blocked.
+- Restricted results to the user-requested date window while retaining strategy-specific warm-up candles, and added a hard failure when the provider/cache returns materially incomplete history.
+- Fixed hourly Engulf 66 SMA history selection so a one-year request is no longer silently reduced to 60 days.
+- Routed each historical fill to its historical account/session, rather than using the time at which the user starts the backtest. Account daily limits and actual per-trade planned risk are applied per routed book.
+- Added strict OHLC/timestamp validation, exit timestamps/reasons, daily-return-based Sharpe/Sortino inputs, and explicit backend execution assumptions.
+- Frontend files are intentionally unchanged.
+
+### Validation
+- Added regression tests for next-candle fills, entry-bar exits, overlapping signals, gap fills, conservative intrabar ordering, historical account routing, warm-up exclusion, duplicate timestamps, malformed OHLC, and one-year hourly history.
+- PR #18 CI is running; do not merge or deploy until the latest commit's full test run passes.
+
+---
+
 ## 2026-11-28 (Session 4) — Bitcoin Added to Engulf 66 SMA 5min
 
 ### Summary
