@@ -105,3 +105,12 @@ Rating: 0–100, with Performance/Risk/Consistency/Efficiency/Robustness categor
 - `AI_REBUILD_SPEC.md` — complete reconstruction contract.
 - `STRATEGY_DEVELOPER_GUIDE.md` — plug-in development instructions.
 - `FINALIZATION_RULEBOOK.md` — release/regression guardrails.
+
+
+### Engulf 66 SMA 5min (Bitcoin addition)
+
+- ID: `engulfing_66_sma_5m`; timeframe: `5m`; schedule: completed candles.
+- Assets: `^NSEI`, `^NSEBANK`, `BTC-USD`.
+- NSE indices route to `nifty_5m`; Bitcoin routes to `macro` outside the New York session and `ny_session` during it.
+- Uses the existing Engulf 66 SMA entry filters, stop/target logic and shared paper-trade lifecycle. No exchange execution is enabled.
+- BTC-USD already exists in the global asset universe; this change adds it to this strategy, not to the universe or to any new account.
