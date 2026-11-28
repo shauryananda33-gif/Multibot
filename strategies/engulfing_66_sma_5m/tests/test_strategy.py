@@ -13,7 +13,7 @@ def test_engulfing_66_sma_5m_contract_and_routing():
     st = create_strategy()
     assert st.manifest.id == "engulfing_66_sma_5m"
     assert st.manifest.name == "Engulf 66 SMA 5min"
-    assert st.manifest.assets == NIFTY_SYMBOLS
+    assert st.manifest.assets == (*NIFTY_SYMBOLS, "BTC-USD")
     assert st.manifest.timeframes == ("5m",)
     assert st.manifest.account == "nifty_5m"
     assert st.data_request("^NSEI") == ("5m", "5d")
@@ -21,6 +21,10 @@ def test_engulfing_66_sma_5m_contract_and_routing():
     now = pd.Timestamp("2026-11-28T10:00:00+05:30")
     assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["^NSEI"], now, "nifty_5m") == "nifty_5m"
     assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["^NSEBANK"], now, "nifty_5m") == "nifty_5m"
+    assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["BTC-USD"], now, "nifty_5m") == "macro"
+    ny_now = pd.Timestamp("2026-11-28T22:00:00+05:30")
+    assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["BTC-USD"], ny_now, "nifty_5m") == "ny_session"
+    assert st.data_request("BTC-USD") == ("5m", "5d")
 
 
 def test_5m_drops_forming_candle_before_close():
