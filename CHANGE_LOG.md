@@ -8,11 +8,27 @@
 - Fixed hourly Engulf 66 SMA history selection so a one-year request is no longer silently reduced to 60 days.
 - Routed each historical fill to its historical account/session, rather than using the time at which the user starts the backtest. Account daily limits and actual per-trade planned risk are applied per routed book.
 - Added strict OHLC/timestamp validation, exit timestamps/reasons, daily mark-to-market Sharpe/Sortino and drawdown inputs, historical JPY-to-INR conversion via USD/JPY, signal-reason/execution-rejection diagnostics, and explicit backend execution assumptions.
-- Frontend files are intentionally unchanged.
+- PR #18 merged and deployed after 551 tests, compile/import checks and PostgreSQL migration/adapter integration passed.
+- Frontend files were intentionally unchanged.
 
 ### Validation
-- Added regression tests for next-candle fills, entry-bar exits, overlapping signals, gap fills, conservative intrabar ordering, historical account routing, warm-up exclusion, duplicate timestamps, malformed OHLC, and one-year hourly history.
-- PR #18 CI is running; do not merge or deploy until the latest commit's full test run passes.
+- Regression coverage includes next-candle fills, entry-bar exits, overlapping signals, gap fills, conservative intrabar ordering, historical account routing, warm-up exclusion, duplicate timestamps, malformed OHLC, and one-year hourly history.
+
+---
+
+## 2026-11-28 (Session 6) — Engulf 66 SMA 5min Risk and Backtest Parity
+
+### Findings
+- The registered 5-minute strategy is **Engulf 66 SMA 5min**, not EMA. Its indicator is a 66-period simple moving average.
+- Strategy-defined levels are ATR-based: default stop distance is `stop_atr × ATR` (1.2 ATR) and default target distance is `target_r × stop distance` (2R).
+- The hard-coded `risk_inr: 2000` and `target_inr: 4000` values were signal metadata only. Actual position sizing already comes from the routed account's configured INR risk budget; the hard-coded metadata was misleading and has been removed.
+- The backtest did not enforce the strategy's `max_trades_per_asset` daily limit even though live dispatch does. The simulator now enforces the same per-asset daily cap and reports `blocked_asset_daily_limit`.
+- Added individual strategy filter diagnostics (engulf direction, body-size bounds, previous-body comparison, SMA proximity/side, slope and cooldown) so a low signal count can be explained by the actual failing conditions.
+- No entry filters, ATR multipliers, 2R target, account risk amounts, or frontend files were changed.
+
+### Validation
+- Added regression tests for account-configured risk sizing, ATR/2R target metadata, per-filter diagnostics, and parity with the live per-asset daily cap.
+- PR validation is pending; do not merge or deploy until full CI passes.
 
 ---
 

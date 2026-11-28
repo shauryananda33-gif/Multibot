@@ -1,11 +1,14 @@
 import numpy as np
+from dataclasses import replace
 import pandas as pd
 import pytest
 
 from backtest import backtest_strategy
 from config import ACCOUNT_SIZES
+import config
 from strategies.adaptive_trend import AdaptiveTrendMomentum
 from strategies.base import Signal
+from strategies.engulfing_66_sma_5m import Engulfing66SMA5m
 
 
 def _frame():
@@ -184,3 +187,49 @@ def test_drawdown_includes_unrealised_loss_before_trade_exit(monkeypatch):
 
     assert result.trades[0].exit_reason == "TAKE_PROFIT"
     assert result.metrics.max_drawdown_pct > 0.1
+
+
+def test_backtest_uses_current_account_risk_budget_not_a_strategy_hardcode(monkeypatch):
+    frame = _frame()
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setitem(config.ACCOUNT_RISK_PER_TRADE, "macro", 3_500.0)
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    result = backtest_strategy(strategy, "BTC-USD", frame, account="macro")
+
+    assert result.trades[0].risk_inr == pytest.approx(3_500.0)
+
+
+def test_5m_backtest_enforces_per_asset_daily_trade_cap(monkeypatch):
+    strategy = Engulfing66SMA5m()
+    parameters = dict(strategy.manifest.parameters)
+    parameters["max_trades_per_asset"] = {"type": "integer", "default": 1}
+    strategy.manifest = replace(strategy.manifest, parameters=parameters)
+    index = pd.date_range("2026-01-01 09:15", periods=4, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame(
+        {
+            "open": [100.0, 101.0, 102.0, 103.0],
+            "high": [101.0, 104.0, 111.0, 104.0],
+            "low": [99.0, 100.0, 101.0, 102.0],
+            "close": [100.0, 102.0, 108.0, 103.0],
+        }, index=index,
+    )
+    signals = [
+        Signal("Engulf 66 SMA 5min", "1.0.0", "^NSEI", "NO_SIGNAL", ts, "5M", "NO_SETUP")
+        for ts in index
+    ]
+    signals[1] = Signal(
+        "Engulf 66 SMA 5min", "1.0.0", "^NSEI", "BUY", index[0], "5M",
+        "TEST_ENTRY", 100.0, 95.0, 110.0,
+    )
+    signals[3] = Signal(
+        "Engulf 66 SMA 5min", "1.0.0", "^NSEI", "SELL", index[2], "5M",
+        "TEST_SECOND_ENTRY", 102.0, 107.0, 92.0,
+    )
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: signals)
+
+    result = backtest_strategy(strategy, "^NSEI", frame, account="nifty_5m")
+
+    assert len(result.trades) == 1
+    assert result.diagnostics["blocked_asset_daily_limit"] == 1
+    assert result.diagnostics["max_trades_per_asset_per_day"] == 1
