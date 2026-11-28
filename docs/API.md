@@ -429,13 +429,26 @@ of the client contract even though the shape is upstream-defined.
   "strategy_version": "1.0.2",
   "symbol": "RELIANCE.NS",
   "asset": {"ticker": "…", "label": "…", "group": "…"},
-  "period": "30d",
+  "period": "30d",                   // provider lookback; may include warm-up history
+  "requested_period": "30d",
+  "data_interval": "1h",
+  "data_start": "…", "data_end": "…",
+  "backtest_start": "…",              // first eligible execution candle; warm-up excluded
+  "warmup_candles": 78,
+  "execution_assumptions": {
+    "entry": "next_candle_open",
+    "gap_fills": "next_available_open",
+    "same_candle_stop_target": "stop_loss_first",
+    "fees_included": false,
+    "slippage_included": false,
+    "open_positions_at_end": "marked_to_last_close"
+  },
   "parameters": { … },
   "candle_count": 480,
   "buy_signals": 9, "sell_signals": 6,
   "trades_taken": 4,
-  "planned_risk": 8000.0,             // trades_taken × RISK_PER_TRADE_INR
-  "equity_curve": [{"timestamp": "…", "equity": 100000.0}, …],
+  "planned_risk": 8000.0,             // sum of actual per-trade risk in INR
+  "equity_curve": [{"timestamp": "…", "equity": 100000.0}, …], // realised at exits
   "metrics": {
     "return_pct": 0.0, "max_drawdown_pct": 0.0,
     "sharpe": 0.0, "sortino": 0.0,
@@ -447,13 +460,27 @@ of the client contract even though the shape is upstream-defined.
   },
   "daily": [{"date": "2026-09-01", "buy": 1, "sell": 0, "total": 1}],
   "signals": [ /* directional only, last 200 */ ],
-  "trades":  [ /* last 200: timestamp, direction, entry, exit, pnl, bars_held */ ],
+  "trades":  [ /* last 200: timestamp (entry), exit_timestamp, exit_reason, direction,
+                    entry, exit, pnl, bars_held, account, risk_inr */ ],
   "generated_at": "…"
 }
 ```
 
-The equity curve is **always at least one point** (the starting account), even
-when zero trades occur. Render an empty chart, never a crash.
+The equity curve is **always at least one point** (the starting portfolio
+capital), even when zero trades occur. It begins at `backtest_start` and
+adds realised P&L at each exit timestamp. Extra provider candles used to warm up
+indicators are not included in the trade window. A missing or materially short
+requested history returns **400** rather than silently reporting a partial
+backtest.
+
+Execution is causal: the signal uses the previous completed candle and enters
+at the next candle open. A stop/target gap is filled at the next available open;
+if both intrabar levels are touched and OHLC cannot establish order, the stop
+is assumed first. Fees and slippage are not modelled and are explicitly marked
+as excluded. Sharpe and Sortino use daily portfolio returns (365 observations
+per year for crypto, 252 for other asset classes), not per-trade returns.
+Account routing and daily trade caps are resolved at each historical execution
+timestamp, so repeated runs do not depend on the wall-clock time of the request.
 
 `rating`, `rating_label` and `breakdown` are display-only; the UI shows
 `rating_label` and omits the other two from the metrics grid.
