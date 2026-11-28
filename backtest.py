@@ -10,6 +10,7 @@ from strategies.base import Signal
 @dataclass(frozen=True)
 class BacktestTrade:
     timestamp: pd.Timestamp; direction: str; entry: float; exit: float; pnl: float; bars_held: int
+    account: str = ""; risk_inr: float = 0.0
 
 @dataclass(frozen=True)
 class BacktestMetrics:
@@ -152,11 +153,12 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None):
         entry = float(f.open.iloc[i])
         sl = float(signal.stop_loss)
         tp = float(signal.take_profit)
+        reference_entry = float(signal.entry or f.close.iloc[i - 1])
         if signal.direction == "BUY":
-            if not sl < entry < tp:
+            if not sl < reference_entry < tp:
                 continue
         else:
-            if not tp < entry < sl:
+            if not tp < reference_entry < sl:
                 continue
         try:
             qty = quantity_for_risk(entry, sl, account=book, fx_rate=fx_rate)
@@ -209,9 +211,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None):
         peak = max(peak, equity)
         max_dd = max(max_dd, (peak - equity) / peak * 100 if peak > 0 else 0.0)
         exposure_bars += max(1, exit_i - i + 1)
-        trades.append(BacktestTrade(ts, signal.direction, entry, exit_price, pnl, exit_i - i + 1))
-        # Attach actual risk/account metadata without changing the legacy trade
-        # dataclass contract; the API derives these from entry/SL and quantity.
+        trades.append(BacktestTrade(ts, signal.direction, entry, exit_price, pnl, exit_i - i + 1, account_key, risk_inr))
         daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
         next_eligible = exit_i + 1
 
