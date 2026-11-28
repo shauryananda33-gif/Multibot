@@ -451,12 +451,20 @@ of the client contract even though the shape is upstream-defined.
   "planned_risk": 8000.0,             // sum of actual per-trade risk in INR
   "signals_evaluated": 480,
   "signal_reason_counts": {"NO_APPROVED_SETUP": 450, "BULLISH_ENGULFING_AT_66_SMA": 9, "…": 21},
+  "strategy_filter_diagnostics": {
+    "bullish_engulf": {"passed": 40, "failed": 440},
+    "near_ma": {"passed": 90, "failed": 390},
+    "up_trend": {"passed": 200, "failed": 280},
+    "min_body_ok": {"passed": 100, "failed": 380}
+  },
   "execution_diagnostics": {
     "blocked_open_position": 3,
     "blocked_daily_limit": 0,
+    "blocked_asset_daily_limit": 0,
     "invalid_signal_levels": 0,
     "entry_gap_skips": 1,
-    "sizing_rejections": 0
+    "sizing_rejections": 0,
+    "max_trades_per_asset_per_day": 10
   },
   "equity_curve": [{"timestamp": "…", "equity": 100000.0}, …], // realised at exits
   "metrics": {
