@@ -139,3 +139,34 @@ def test_gap_through_stop_fills_at_the_next_open(monkeypatch):
 
     assert result.trades[0].exit == pytest.approx(90.0)
     assert result.trades[0].exit_reason == "STOP_LOSS_GAP"
+
+
+def test_jpy_quote_uses_historical_inr_conversion_for_sizing_and_pnl(monkeypatch):
+    frame = _frame()
+    strategy = AdaptiveTrendMomentum()
+    signals = [
+        Signal("Trend Pulse", "1.0.0", "USDJPY=X", "NO_SIGNAL", ts, "1D", "NO_SETUP")
+        for ts in frame.index
+    ]
+    signals[1] = Signal(
+        "Trend Pulse", "1.0.0", "USDJPY=X", "BUY", frame.index[0], "1D",
+        "TEST_ENTRY", 100.0, 95.0, 110.0,
+    )
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: signals)
+    fx_rates = pd.Series(0.5, index=frame.index)  # INR per JPY
+
+    result = backtest_strategy(
+        strategy, "USDJPY=X", frame, account="macro", fx_rate_series=fx_rates
+    )
+
+    assert result.trades[0].risk_inr == pytest.approx(2_000.0)
+    assert result.trades[0].pnl == pytest.approx(3_000.0)
+
+
+def test_jpy_quote_refuses_missing_historical_conversion(monkeypatch):
+    frame = _frame()
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    with pytest.raises(ValueError, match="JPY-quoted"):
+        backtest_strategy(strategy, "USDJPY=X", frame, account="macro")
