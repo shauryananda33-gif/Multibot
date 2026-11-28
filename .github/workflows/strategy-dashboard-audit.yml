@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: live-strategy-dashboard-audit
+  cancel-in-progress: true
+
 jobs:
   live-backtest-matrix:
     runs-on: ubuntu-latest
