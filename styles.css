@@ -318,6 +318,7 @@ html[data-style="modern"] .group-stack{gap:10px}
   font:700 10px var(--mono);padding:0 8px;border-radius:var(--radius);
   text-transform:uppercase;border:var(--bw) solid var(--line);line-height:1;white-space:nowrap;flex-shrink:0;
 }
+.badge.buy,.badge.sell{min-width:42px}
 .badge.buy{color:var(--pos);border-color:var(--pos);background:rgba(16,185,129,.12)}
 .badge.sell{color:var(--neg);border-color:var(--neg);background:rgba(239,68,68,.12)}
 .badge.closed{color:var(--muted)}
