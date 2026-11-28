@@ -56,59 +56,213 @@ def score_metrics(metrics_raw):
     label="Exceptional" if rating>=90 else "Strong" if rating>=80 else "Good" if rating>=70 else "Moderate" if rating>=60 else "Weak" if rating>=50 else "Poor"
     return round(max(0,min(100,rating)),2),label,breakdown
 
-def _simulate(frame, strategy, symbol, account):
-    signals=[]; trades=[]; equity=account.starting_balance; peak=equity; max_dd=0; exposure_bars=0
-    current_day=None; day_trades=0; next_eligible=0
-    f=frame.sort_index(); asset=LIVE_ASSET_MAP[symbol]; fx_rate=1.0 if asset.currency=="INR" else USD_TO_INR
-    # Batch-capable strategies calculate historical indicators once. Others
-    # retain the reference prefix-by-prefix implementation below.
+def _validate_candles(candles: pd.DataFrame) -> pd.DataFrame:
+    """Reject malformed or ambiguous history before it can affect a simulation."""
+    if not isinstance(candles, pd.DataFrame) or not isinstance(candles.index, pd.DatetimeIndex):
+        raise ValueError("Backtest candles must use a timezone-aware DatetimeIndex")
+    if candles.index.tz is None:
+        raise ValueError("Backtest timestamps must be timezone-aware")
+    required = ("open", "high", "low", "close")
+    missing = [column for column in required if column not in candles.columns]
+    if missing:
+        raise ValueError("Backtest candles are missing OHLC columns: " + ", ".join(missing))
+    frame = candles.copy().sort_index()
+    if frame.index.has_duplicates:
+        raise ValueError("Backtest candles contain duplicate timestamps")
+    if len(frame) < 2:
+        raise ValueError("Backtest requires at least two candles")
+    for column in required:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    values = frame[list(required)]
+    if values.isna().any().any() or not values.map(lambda value: math.isfinite(float(value))).all().all():
+        raise ValueError("Backtest OHLC data contains missing or non-finite values")
+    if (values <= 0).any().any():
+        raise ValueError("Backtest OHLC prices must be positive")
+    invalid_high = frame["high"] < frame[["open", "close"]].max(axis=1)
+    invalid_low = frame["low"] > frame[["open", "close"]].min(axis=1)
+    if invalid_high.any() or invalid_low.any():
+        raise ValueError("Backtest OHLC data contains impossible high/low values")
+    return frame
+
+
+def _simulate(frame, strategy, symbol, account, account_resolver=None):
+    """Causal single-position simulation using the next candle's open as fill.
+
+    Signal slot i is evaluated with information available at the open of candle
+    i. Stops/targets are active during that candle. If both are touched in one
+    candle, stop-loss wins (conservative OHLC-only assumption).
+    """
+    signals = []
+    trades = []
+    f = frame
+    asset = LIVE_ASSET_MAP[symbol]
+    fx_rate = 1.0 if asset.currency == "INR" else USD_TO_INR
+
     precomputed = strategy.backtest_signals(symbol, f)
-    for i in range(max(2,50),len(f)):
-        if i < next_eligible: continue
-        ts=f.index[i]
+    if precomputed is not None and len(precomputed) != len(f):
+        raise ValueError("Strategy backtest_signals must return one signal per input candle")
+
+    # Resolve all accounts represented by the historical execution timestamps,
+    # not the wall-clock time at which somebody happens to request a backtest.
+    if account_resolver is None:
+        account_keys = {account.name.lower()}
+    else:
+        account_keys = {str(account_resolver(ts)).strip().lower() for ts in f.index[1:]}
+    if not account_keys or any(not key for key in account_keys):
+        raise ValueError("Backtest account routing returned an empty account")
+    books = {
+        key: AccountState(name=key, starting_balance=float(ACCOUNT_SIZES[key]),
+                          balance=float(ACCOUNT_SIZES[key]))
+        for key in sorted(account_keys)
+    }
+    starting_balance = sum(book.starting_balance for book in books.values())
+    equity = starting_balance
+    peak = equity
+    max_dd = 0.0
+    exposure_bars = 0
+    daily_counts = {}
+    next_eligible = 1
+
+    for i in range(1, len(f)):
+        ts = f.index[i]
         if precomputed is not None:
-            signal=precomputed[i]
+            signal = precomputed[i]
         else:
-            prefix=f.iloc[:i+1]; signal=strategy.backtest_signal(symbol,prefix,now=ts)
+            signal = strategy.backtest_signal(symbol, f.iloc[:i + 1], now=ts)
         signals.append(signal)
-        if not signal.is_directional or signal.stop_loss is None or signal.take_profit is None: continue
-        day=ts.tz_convert("Asia/Kolkata").date() if ts.tzinfo else ts.date()
-        if day!=current_day: current_day=day; day_trades=0
-        if day_trades>=account.daily_trade_limit: continue
-        entry=float(signal.entry or f.close.iloc[i]); sl=float(signal.stop_loss); tp=float(signal.take_profit)
-        try: qty=quantity_for_risk(entry,sl,account=account,fx_rate=fx_rate)
-        except ValueError: continue
-        exit_price=None; exit_i=i
-        for j in range(i+1,len(f)):
-            hi,lo=float(f.high.iloc[j]),float(f.low.iloc[j])
-            if signal.direction=="BUY":
-                if lo<=sl: exit_price=sl; exit_i=j; break
-                if hi>=tp: exit_price=tp; exit_i=j; break
+
+        # Signals are retained even while a position is open; only execution
+        # is blocked until the previous position has exited.
+        if i < next_eligible or not signal.is_directional:
+            continue
+        if signal.stop_loss is None or signal.take_profit is None:
+            continue
+
+        account_key = str(account_resolver(ts)).strip().lower() if account_resolver else account.name.lower()
+        book = books.get(account_key)
+        if book is None:
+            raise ValueError(f"Historical account routing returned an unregistered account: {account_key}")
+        day = ts.tz_convert("Asia/Kolkata").date()
+        day_key = (account_key, day)
+        if daily_counts.get(day_key, 0) >= book.daily_trade_limit:
+            continue
+
+        # The signal is confirmed using the previous completed candle. A
+        # tradable fill is the next candle's open, never the previous close.
+        entry = float(f.open.iloc[i])
+        sl = float(signal.stop_loss)
+        tp = float(signal.take_profit)
+        if signal.direction == "BUY":
+            if not sl < entry < tp:
+                continue
+        else:
+            if not tp < entry < sl:
+                continue
+        try:
+            qty = quantity_for_risk(entry, sl, account=book, fx_rate=fx_rate)
+        except ValueError:
+            continue
+
+        exit_price = None
+        exit_i = i
+        for j in range(i, len(f)):
+            op = float(f.open.iloc[j])
+            hi = float(f.high.iloc[j])
+            lo = float(f.low.iloc[j])
+            if signal.direction == "BUY":
+                # Gaps fill at the open; otherwise intrabar stop is evaluated
+                # before target when OHLC cannot reveal which happened first.
+                if op <= sl:
+                    exit_price, exit_i = op, j
+                    break
+                if op >= tp:
+                    exit_price, exit_i = op, j
+                    break
+                if lo <= sl:
+                    exit_price, exit_i = sl, j
+                    break
+                if hi >= tp:
+                    exit_price, exit_i = tp, j
+                    break
             else:
-                if hi>=sl: exit_price=sl; exit_i=j; break
-                if lo<=tp: exit_price=tp; exit_i=j; break
-        if exit_price is None: exit_price=float(f.close.iloc[-1]); exit_i=len(f)-1
-        pnl=(exit_price-entry)*qty*(1 if signal.direction=="BUY" else -1)*fx_rate
-        equity+=pnl; peak=max(peak,equity); max_dd=max(max_dd,(peak-equity)/peak*100); exposure_bars+=max(1,exit_i-i)
-        trades.append(BacktestTrade(ts,signal.direction,entry,exit_price,pnl,exit_i-i))
-        day_trades+=1; next_eligible=max(i+1,exit_i+1)
-    return signals,trades,equity,max_dd,exposure_bars
-def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None):
-    if not isinstance(candles,pd.DataFrame) or not isinstance(candles.index,pd.DatetimeIndex): raise ValueError("Backtest candles must use a timezone-aware DatetimeIndex")
-    if candles.index.tz is None: raise ValueError("Backtest timestamps must be timezone-aware")
-    account=account or strategy.manifest.account; key=str(account).lower()
-    # The backtest must size, start and score exactly like the live account it
-    # routes to: its configured capital, its per-trade risk budget and its
-    # daily trade limit — never the global defaults.
-    starting_balance=float(ACCOUNT_SIZES[key])
-    book=AccountState(name=key,starting_balance=starting_balance,balance=starting_balance)
-    signals,trades,equity,max_dd,exposure_bars=_simulate(candles,strategy,symbol,book)
-    pnls=pd.Series([t.pnl for t in trades],dtype=float); wins=pnls[pnls>0]; losses=pnls[pnls<0]; pf=float(wins.sum()/abs(losses.sum())) if losses.sum()!=0 else (float("inf") if wins.sum()>0 else 0.0)
-    returns=pnls/starting_balance if len(pnls) else pd.Series(dtype=float); win_rate=float((pnls>0).mean()*100) if len(pnls) else 0; avg=float(pnls.mean()) if len(pnls) else 0; streak=max_streak=0
-    for x in pnls: streak=streak+1 if x<0 else 0; max_streak=max(max_streak,streak)
-    exposure=min(100,exposure_bars/max(1,len(candles))*100)
-    raw={"return_pct":(equity/starting_balance-1)*100,"max_drawdown_pct":max_dd,"sharpe":_annualized_sharpe(returns),"sortino":_sortino(returns),"win_rate_pct":win_rate,"profit_factor":pf,"number_of_trades":len(trades),"average_trade":avg,"max_losing_streak":max_streak,"exposure_pct":exposure}
-    raw["risk_adjusted_performance"]=min(100.0,max(0,raw["sharpe"])*max(0,raw["sortino"]))
-    rating,label,breakdown=score_metrics(raw)
-    metrics=BacktestMetrics(raw["return_pct"],raw["max_drawdown_pct"],raw["sharpe"],raw["sortino"],raw["win_rate_pct"],raw["profit_factor"],raw["number_of_trades"],raw["average_trade"],raw["max_losing_streak"],raw["exposure_pct"],raw["risk_adjusted_performance"],rating,label,breakdown)
-    return BacktestResult(strategy.manifest.name,strategy.manifest.version,symbol,starting_balance,tuple(signals),tuple(trades),metrics,parameters or strategy.validate_config({}))
+                if op >= sl:
+                    exit_price, exit_i = op, j
+                    break
+                if op <= tp:
+                    exit_price, exit_i = op, j
+                    break
+                if hi >= sl:
+                    exit_price, exit_i = sl, j
+                    break
+                if lo <= tp:
+                    exit_price, exit_i = tp, j
+                    break
+
+        if exit_price is None:
+            exit_price = float(f.close.iloc[-1])
+            exit_i = len(f) - 1
+
+        direction_sign = 1.0 if signal.direction == "BUY" else -1.0
+        pnl = (exit_price - entry) * qty * direction_sign * fx_rate
+        risk_inr = abs(entry - sl) * qty * fx_rate
+        equity += pnl
+        peak = max(peak, equity)
+        max_dd = max(max_dd, (peak - equity) / peak * 100 if peak > 0 else 0.0)
+        exposure_bars += max(1, exit_i - i + 1)
+        trades.append(BacktestTrade(ts, signal.direction, entry, exit_price, pnl, exit_i - i + 1))
+        # Attach actual risk/account metadata without changing the legacy trade
+        # dataclass contract; the API derives these from entry/SL and quantity.
+        daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
+        next_eligible = exit_i + 1
+
+    return signals, trades, equity, max_dd, exposure_bars, starting_balance
+
+
+def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None):
+    frame = _validate_candles(candles)
+    if symbol not in LIVE_ASSET_MAP:
+        raise ValueError(f"Unsupported backtest symbol: {symbol}")
+    account_key = str(account or strategy.manifest.account).lower()
+    if account_key not in ACCOUNT_SIZES:
+        raise ValueError(f"Unknown backtest account: {account_key}")
+    book = AccountState(name=account_key, starting_balance=float(ACCOUNT_SIZES[account_key]),
+                        balance=float(ACCOUNT_SIZES[account_key]))
+    signals, trades, equity, max_dd, exposure_bars, starting_balance = _simulate(
+        frame, strategy, symbol, book, account_resolver=account_resolver
+    )
+    pnls = pd.Series([trade.pnl for trade in trades], dtype=float)
+    wins = pnls[pnls > 0]
+    losses = pnls[pnls < 0]
+    pf = float(wins.sum() / abs(losses.sum())) if losses.sum() != 0 else (float("inf") if wins.sum() > 0 else 0.0)
+    returns = pnls / starting_balance if len(pnls) else pd.Series(dtype=float)
+    win_rate = float((pnls > 0).mean() * 100) if len(pnls) else 0.0
+    average = float(pnls.mean()) if len(pnls) else 0.0
+    streak = max_streak = 0
+    for value in pnls:
+        streak = streak + 1 if value < 0 else 0
+        max_streak = max(max_streak, streak)
+    exposure = min(100.0, exposure_bars / max(1, len(frame)) * 100)
+    raw = {
+        "return_pct": (equity / starting_balance - 1) * 100 if starting_balance else 0.0,
+        "max_drawdown_pct": max_dd,
+        "sharpe": _annualized_sharpe(returns),
+        "sortino": _sortino(returns),
+        "win_rate_pct": win_rate,
+        "profit_factor": pf,
+        "number_of_trades": len(trades),
+        "average_trade": average,
+        "max_losing_streak": max_streak,
+        "exposure_pct": exposure,
+    }
+    raw["risk_adjusted_performance"] = min(100.0, max(0.0, raw["sharpe"]) * max(0.0, raw["sortino"]))
+    rating, label, breakdown = score_metrics(raw)
+    metrics = BacktestMetrics(
+        raw["return_pct"], raw["max_drawdown_pct"], raw["sharpe"], raw["sortino"],
+        raw["win_rate_pct"], raw["profit_factor"], raw["number_of_trades"],
+        raw["average_trade"], raw["max_losing_streak"], raw["exposure_pct"],
+        raw["risk_adjusted_performance"], rating, label, breakdown,
+    )
+    return BacktestResult(
+        strategy.manifest.name, strategy.manifest.version, symbol, starting_balance,
+        tuple(signals), tuple(trades), metrics, parameters or strategy.validate_config({}),
+    )
