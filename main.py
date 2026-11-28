@@ -274,10 +274,52 @@ def _backtest_payload(strategy,symbol,period):
     frame=frame.sort_index()
     if frame.index.has_duplicates:
         raise ValueError("Backtest data contains duplicate candle timestamps")
+    # Verify that the provider/cache actually supplied the requested warm-up
+    # window. A short stale frame must never masquerade as a full-year run.
+    fetch_start = YahooProvider._period_start(data_period)
+    if fetch_start is not None and len(frame):
+        actual_start = frame.index[0].tz_convert("UTC")
+        if actual_start > fetch_start + pd.Timedelta(days=5):
+            raise ValueError(
+                f"Incomplete historical data for {symbol}: requested {data_period}, "
+                f"but candles begin at {frame.index[0].isoformat()}"
+            )
+    requested_start = YahooProvider._period_start(period)
     # Backtests route on the same table as live dispatch, so a backtest of an
     # asset is charged to the account that would actually trade it.
-    account=resolve_account(key,LIVE_ASSET_MAP[symbol],pd.Timestamp.now(tz=IST_TIMEZONE),st.manifest.account)
-    result=backtest_strategy(st,symbol,frame,account=account)
+    def historical_account(execution_timestamp):
+        # Route each historical fill using its own timestamp. Resolving once at
+        # request time made identical backtests change risk/capital by the
+        # wall-clock NY-session state.
+        return resolve_account(
+            key, LIVE_ASSET_MAP[symbol], pd.Timestamp(execution_timestamp).to_pydatetime(),
+            st.manifest.account,
+        )
+    fx_rate_series = None
+    asset_currency = getattr(LIVE_ASSET_MAP[symbol], "currency", "INR")
+    fx_conversion_source = "INR_BASE" if asset_currency == "INR" else "FIXED_USD_TO_INR"
+    if asset_currency == "JPY":
+        if symbol == "USDJPY=X":
+            usd_jpy_close = frame["close"].astype(float)
+        else:
+            fx_frame = SERVICE.engine.provider.fetch(
+                "USDJPY=X", period=data_period, interval=interval,
+                validate_hourly=False,
+            )
+            if fx_frame is None or fx_frame.empty or not isinstance(fx_frame.index, pd.DatetimeIndex) or fx_frame.index.tz is None:
+                raise ValueError("Historical USD/JPY conversion data is unavailable")
+            fx_frame = fx_frame.sort_index()
+            fx_start = fx_frame.index[0].tz_convert("UTC")
+            if fetch_start is not None and fx_start > fetch_start + pd.Timedelta(days=5):
+                raise ValueError("Historical USD/JPY conversion data does not cover the requested period")
+            usd_jpy_close = fx_frame["close"].astype(float)
+        fx_rate_series = (USD_TO_INR / usd_jpy_close).reindex(frame.index, method="ffill")
+        fx_conversion_source = "HISTORICAL_USDJPY_TO_INR"
+    result=backtest_strategy(
+        st, symbol, frame, account=st.manifest.account,
+        account_resolver=historical_account, start_at=requested_start,
+        fx_rate_series=fx_rate_series,
+    )
     m=result.metrics
     daily={}
     for sig in result.signals:
@@ -294,14 +336,25 @@ def _backtest_payload(strategy,symbol,period):
     directional = [sig for sig in result.signals if sig.is_directional]
     buy_signals = sum(sig.direction == "BUY" for sig in directional)
     sell_signals = sum(sig.direction == "SELL" for sig in directional)
+    signal_reason_counts = {}
+    for signal in result.signals:
+        reason = signal.reason or "UNSPECIFIED"
+        signal_reason_counts[reason] = signal_reason_counts.get(reason, 0) + 1
     trades_taken = int(m.number_of_trades)
-    planned_risk = float(trades_taken * RISK_PER_TRADE_INR)
+    planned_risk = float(sum(trade.risk_inr for trade in result.trades))
     equity = float(result.starting_account)
-    equity_curve = [{"timestamp": frame.index[0].isoformat() if len(frame) else now().isoformat(), "equity": equity}]
+    curve_start = (
+        requested_start.tz_convert(frame.index.tz)
+        if requested_start is not None else frame.index[0]
+    )
+    equity_curve = [{"timestamp": curve_start.isoformat(), "equity": equity}]
     for trade in result.trades:
         equity += float(trade.pnl)
-        equity_curve.append({"timestamp": trade.timestamp.isoformat(), "equity": round(equity, 2)})
-    return {"ok":True,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":m.profit_factor,"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held} for x in result.trades][-200:],"generated_at":now().isoformat()}
+        equity_curve.append({
+            "timestamp": (trade.exit_timestamp or trade.timestamp).isoformat(),
+            "equity": round(equity, 2),
+        })
+    return {"ok":True,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"backtest_start":(requested_start.tz_convert(frame.index.tz).isoformat() if requested_start is not None else frame.index[0].isoformat()),"warmup_candles":int(frame.index.searchsorted(requested_start.tz_convert(frame.index.tz),side="left")) if requested_start is not None else 0,"execution_assumptions":{"entry":"next_candle_open","gap_fills":"next_available_open","same_candle_stop_target":"stop_loss_first","fees_included":False,"slippage_included":False,"open_positions_at_end":"marked_to_last_close","fx_conversion":fx_conversion_source},"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"signals_evaluated":len(result.signals),"signal_reason_counts":signal_reason_counts,"execution_diagnostics":getattr(result,"diagnostics",{}),"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":m.profit_factor,"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held,"account":x.account,"risk_inr":x.risk_inr,"exit_timestamp":(x.exit_timestamp or x.timestamp).isoformat(),"exit_reason":x.exit_reason} for x in result.trades][-200:],"generated_at":now().isoformat()}
 def _scan_error_alert_state(strategy_ids, entries=None):
     """Persisted incident rows for the dashboard's scan diagnostics (no secrets).
 

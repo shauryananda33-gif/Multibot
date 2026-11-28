@@ -88,3 +88,15 @@ def test_read_only_backtest_does_not_require_runtime_leader(monkeypatch):
     assert payload["period"] == "5d"
     assert payload["data_interval"] == "5m"
     assert payload["candle_count"] == 100
+
+
+def test_hourly_engulf_backtest_preserves_one_year_history():
+    assert Engulfing66SMA().data_request("BTC-USD", period="1y") == ("1h", "1y")
+
+
+def test_hourly_engulf_only_extends_very_short_history_for_indicator_warmup():
+    assert Engulfing66SMA().data_request("BTC-USD", period="5d") == ("1h", "60d")
+
+
+def test_hourly_engulf_uses_warmup_for_one_week_request():
+    assert Engulfing66SMA().data_request("BTC-USD", period="1wk") == ("1h", "60d")

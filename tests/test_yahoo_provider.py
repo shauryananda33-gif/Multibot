@@ -185,3 +185,8 @@ def test_local_queue_timeout_does_not_trigger_symbol_backoff(monkeypatch):
     with pytest.raises(yahoo_provider.YahooDataError, match="not admitted"):
         provider.fetch("GC=F", period="5d", interval="1h")
     assert not provider.in_backoff("GC=F")
+
+
+def test_period_start_supports_week_lookbacks():
+    now = pd.Timestamp("2026-11-28T00:00:00Z")
+    assert yahoo_provider.YahooProvider._period_start("1wk", now=now) == now - pd.Timedelta(days=7)

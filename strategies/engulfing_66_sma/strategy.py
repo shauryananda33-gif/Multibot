@@ -63,7 +63,12 @@ class Engulfing66SMA(Strategy):
         return merged
 
     def data_request(self, symbol: str, *, period: str = "30d") -> tuple[str, str]:
-        return "1h", "60d"
+        # Keep the extra warm-up window for very short requests, but never
+        # silently truncate a multi-month/year backtest to 60 days.
+        requested = str(period or "30d").strip().lower()
+        if requested in {"1d", "2d", "5d", "7d", "1w", "1wk"}:
+            return "1h", "60d"
+        return "1h", requested
 
     @staticmethod
     def _wilder_rma(values: pd.Series, length: int) -> pd.Series:

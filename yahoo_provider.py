@@ -218,11 +218,11 @@ class YahooProvider:
         if value == "ytd":
             return current.normalize().replace(month=1, day=1)
         import re
-        match = re.fullmatch(r"(\d+)(d|mo|y)", value)
+        match = re.fullmatch(r"(\d+)(d|wk|w|mo|y)", value)
         if not match:
             return None
         amount, unit = int(match.group(1)), match.group(2)
-        days = amount if unit == "d" else amount * 30 if unit == "mo" else amount * 365
+        days = amount if unit == "d" else amount * 7 if unit in {"wk", "w"} else amount * 30 if unit == "mo" else amount * 365
         return current - pd.Timedelta(days=days)
 
     def _compatible_cached(self, key: tuple[str, str, str, bool]) -> Optional[pd.DataFrame]:
