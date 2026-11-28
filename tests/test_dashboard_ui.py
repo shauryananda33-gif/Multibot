@@ -63,3 +63,9 @@ def test_tools_strategy_contract_shows_supported_assets_and_routed_books():
     app = (ROOT / "app.js").read_text(encoding="utf-8")
     assert 'Assets: ${esc((s.assets || []).join(", "))}' in app
     assert 'Object.values(s.routes || {}).flat().map(acctName)' in app
+
+
+
+def test_backtest_trade_list_discloses_truncated_rows_vs_total_count():
+    assert '${trades.length} shown / ${res.trades_taken ?? trades.length} total' in APP
+    assert '${trades.length} completed' not in APP
