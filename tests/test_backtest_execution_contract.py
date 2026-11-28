@@ -170,3 +170,16 @@ def test_jpy_quote_refuses_missing_historical_conversion(monkeypatch):
 
     with pytest.raises(ValueError, match="JPY-quoted"):
         backtest_strategy(strategy, "USDJPY=X", frame, account="macro")
+
+
+def test_drawdown_includes_unrealised_loss_before_trade_exit(monkeypatch):
+    frame = _frame()
+    frame.loc[frame.index[1], "close"] = 100.0
+    frame.loc[frame.index[1], "low"] = 99.0  # below entry, but above the 95 stop
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    result = backtest_strategy(strategy, "BTC-USD", frame, account="macro")
+
+    assert result.trades[0].exit_reason == "TAKE_PROFIT"
+    assert result.metrics.max_drawdown_pct > 0.1
