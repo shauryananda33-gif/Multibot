@@ -77,6 +77,7 @@ Current built-ins:
 - adaptive_trend: BTC-USD and Gold daily trend/momentum strategy.
 - sweep_v2: locked 25-asset sweep classification strategy with asset-specific schedules.
 - engulfing_66_sma: live-universe 1H engulfing entries around a 66-period SMA with ATR, slope, confirmation and cooldown filters.
+- engulfing_66_sma_5m: 5m completed-candle engulfing strategy for ^NSEI, ^NSEBANK and BTC-USD; NSE indices route to nifty_5m, BTC routes to macro outside the New York session and ny_session during it. Paper execution only.
 
 `completed_candle` is a generic strategy schedule. The scheduler derives its polling interval from the strategy's single declared timeframe; it is not a strategy-specific branch.
 

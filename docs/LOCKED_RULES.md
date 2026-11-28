@@ -93,10 +93,10 @@ cap. These are the defaults an operator can change, not hardcoded constants:
 
 | Account | Daily trade limit | Default size | Default risk | Owner |
 |---|---|---|---|---|
-| `macro` | 20 | ₹100,000 | ₹2,000 | `adaptive_trend`, `engulfing_66_sma` |
+| `macro` | 20 | ₹100,000 | ₹2,000 | `adaptive_trend`, `engulfing_66_sma`, plus 5m BTC outside NY session |
 | `nifty` | 5 | ₹100,000 | ₹2,000 | — |
-| `nifty_5m` | 20 | ₹100,000 | ₹2,000 | `engulfing_66_sma_5m` |
-| `ny_session` | 3 | ₹100,000 | ₹2,000 | — |
+| `nifty_5m` | 20 | ₹100,000 | ₹2,000 | `engulfing_66_sma_5m` on NSE indices only |
+| `ny_session` | 3 | ₹100,000 | ₹2,000 | Global strategies during NY session, including 5m BTC |
 | `sweep_4h` | 3 | ₹100,000 | ₹2,000 | `sweep_v2` |
 
 An operator may add further accounts with their own size, limit and risk. Every

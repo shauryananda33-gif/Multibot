@@ -13,7 +13,7 @@ def test_engulfing_66_sma_5m_contract_and_routing():
     st = create_strategy()
     assert st.manifest.id == "engulfing_66_sma_5m"
     assert st.manifest.name == "Engulf 66 SMA 5min"
-    assert st.manifest.assets == NIFTY_SYMBOLS
+    assert st.manifest.assets == (*NIFTY_SYMBOLS, "BTC-USD")
     assert st.manifest.timeframes == ("5m",)
     assert st.manifest.account == "nifty_5m"
     assert st.data_request("^NSEI") == ("5m", "5d")
@@ -21,6 +21,10 @@ def test_engulfing_66_sma_5m_contract_and_routing():
     now = pd.Timestamp("2026-11-28T10:00:00+05:30")
     assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["^NSEI"], now, "nifty_5m") == "nifty_5m"
     assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["^NSEBANK"], now, "nifty_5m") == "nifty_5m"
+    assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["BTC-USD"], now, "nifty_5m") == "macro"
+    ny_now = pd.Timestamp("2026-11-28T22:00:00+05:30")
+    assert resolve_account("engulfing_66_sma_5m", LIVE_ASSET_MAP["BTC-USD"], ny_now, "nifty_5m") == "ny_session"
+    assert st.data_request("BTC-USD") == ("5m", "5d")
 
 
 def test_5m_drops_forming_candle_before_close():
@@ -55,3 +59,20 @@ def test_per_asset_daily_trade_cap_blocks_11th_trade_but_records_signal(tmp_path
     res = service.dispatch("engulfing_66_sma_5m", "^NSEI", directional, current_price=24000.0, now=today, send=False)
     assert res.reason == "ASSET_DAILY_LIMIT"
     assert res.signal_id is not None
+
+
+def test_bitcoin_signal_dispatch_opens_a_macro_paper_trade(tmp_path):
+    from strategies.base import Signal
+
+    db = DatabaseManager(str(tmp_path / "btc-dispatch.db"))
+    service = StrategyService(registry=discover_strategies(), database=db)
+    now = pd.Timestamp("2026-11-28T12:00:00+05:30")
+    signal = Signal(
+        "Engulf 66 SMA 5min", "1.0.0", "BTC-USD", "BUY", now - pd.Timedelta(minutes=5),
+        "5M", "BULLISH_ENGULFING_AT_66_SMA", 90000.0, 89500.0, 91000.0,
+    )
+    result = service.dispatch("engulfing_66_sma_5m", "BTC-USD", signal,
+                              current_price=90000.0, now=now, send=False)
+    assert result.account == "macro"
+    assert result.trade is not None
+    assert result.trade.account == "macro"

@@ -1,15 +1,15 @@
-"""Engulf 66 SMA 5min strategy for NIFTY and BANKNIFTY."""
+"""Engulf 66 SMA 5min strategy for NIFTY, BANKNIFTY and Bitcoin."""
 from __future__ import annotations
 
 import pandas as pd
 
-from config import NIFTY_SYMBOLS
+from config import BITCOIN_SYMBOL, NIFTY_SYMBOLS
 from strategies.base import StrategyManifest
 from strategies.engulfing_66_sma.strategy import Engulfing66SMA
 
 
 class Engulfing66SMA5m(Engulfing66SMA):
-    """Closed-candle 5m engulfing entries around a 66-period SMA on NSE indices."""
+    """Closed-candle 5m engulfing entries around a 66-period SMA on NSE indices and Bitcoin."""
 
     _timeframe_label = "5M"
     _candle_delta = pd.Timedelta(minutes=5)
@@ -20,9 +20,9 @@ class Engulfing66SMA5m(Engulfing66SMA):
         version="1.0.0",
         description=(
             "5-minute bullish/bearish engulfing entries near a 66 SMA on "
-            "NIFTY 50 and BANK NIFTY with ATR body, slope, confirmation and cooldown filters."
+            "NIFTY 50, BANK NIFTY and Bitcoin with ATR body, slope, confirmation and cooldown filters."
         ),
-        assets=NIFTY_SYMBOLS,
+        assets=(*NIFTY_SYMBOLS, BITCOIN_SYMBOL),
         timeframes=("5m",),
         schedule="completed_candle",
         account="nifty_5m",

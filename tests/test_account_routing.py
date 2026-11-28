@@ -25,6 +25,7 @@ IST = ZoneInfo("Asia/Kolkata")
 NY = ZoneInfo("America/New_York")
 
 TREND_STRATEGIES = ("adaptive_trend", "engulfing_66_sma")
+FIVE_MINUTE_STRATEGY = "engulfing_66_sma_5m"
 
 NSE_GROUPS = ("NSE Stocks", "NSE Indices")
 GLOBAL_GROUP = "Global Markets"
@@ -186,3 +187,18 @@ def test_trade_limits_are_untouched_by_routing():
     }
     assert all(ACCOUNT_TRADE_LIMITS[name] == limit
                for name, limit in DEFAULT_ACCOUNT_TRADE_LIMITS.items())
+def test_5m_engulfing_keeps_nse_indices_on_nifty_5m_and_bitcoin_on_global_books():
+    from config import LIVE_ASSET_MAP
+
+    btc = LIVE_ASSET_MAP["BTC-USD"]
+    nifty = LIVE_ASSET_MAP["^NSEI"]
+    banknifty = LIVE_ASSET_MAP["^NSEBANK"]
+    assert resolve_account(FIVE_MINUTE_STRATEGY, nifty, OUTSIDE_NY, "fallback") == "nifty_5m"
+    assert resolve_account(FIVE_MINUTE_STRATEGY, banknifty, OUTSIDE_NY, "fallback") == "nifty_5m"
+    assert resolve_account(FIVE_MINUTE_STRATEGY, btc, OUTSIDE_NY, "fallback") == "macro"
+    assert resolve_account(FIVE_MINUTE_STRATEGY, btc, INSIDE_NY, "fallback") == "ny_session"
+
+
+def test_5m_strategy_uses_existing_five_account_routing_rule_count():
+    assert {rule.account for rule in ACCOUNT_ROUTING} == set(ACCOUNT_NAMES)
+    assert len(ACCOUNT_ROUTING) == len(ACCOUNT_NAMES)

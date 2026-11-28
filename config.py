@@ -328,12 +328,12 @@ class RoutingRule:
 
 
 ACCOUNT_ROUTING: tuple[RoutingRule, ...] = (
-    # Dedicated 5m index scalping book: isolated from all other strategies/accounts.
-    RoutingRule("nifty_5m", ("engulfing_66_sma_5m",)),
+    # Dedicated 5m index scalping book: keep NSE index trades isolated.
+    RoutingRule("nifty_5m", ("engulfing_66_sma_5m",), ("NSE Indices",)),
     # India book: the trend strategies on the NSE universe, any time.
     RoutingRule("nifty", ("adaptive_trend", "engulfing_66_sma"), NSE_ASSET_GROUPS),
     # Global book outside the New York session.
-    RoutingRule("macro", ("adaptive_trend", "engulfing_66_sma"),
+    RoutingRule("macro", ("adaptive_trend", "engulfing_66_sma", "engulfing_66_sma_5m"),
                 (GLOBAL_MARKET_GROUP,), False),
     # The same global assets during the New York session, for every strategy.
     RoutingRule("ny_session", None, (GLOBAL_MARKET_GROUP,), True),
