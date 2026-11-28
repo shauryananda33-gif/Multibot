@@ -7,7 +7,7 @@
 - Restricted results to the user-requested date window while retaining strategy-specific warm-up candles, and added a hard failure when the provider/cache returns materially incomplete history.
 - Fixed hourly Engulf 66 SMA history selection so a one-year request is no longer silently reduced to 60 days.
 - Routed each historical fill to its historical account/session, rather than using the time at which the user starts the backtest. Account daily limits and actual per-trade planned risk are applied per routed book.
-- Added strict OHLC/timestamp validation, exit timestamps/reasons, daily mark-to-market Sharpe/Sortino and drawdown inputs, historical JPY-to-INR conversion via USD/JPY, and explicit backend execution assumptions.
+- Added strict OHLC/timestamp validation, exit timestamps/reasons, daily mark-to-market Sharpe/Sortino and drawdown inputs, historical JPY-to-INR conversion via USD/JPY, signal-reason/execution-rejection diagnostics, and explicit backend execution assumptions.
 - Frontend files are intentionally unchanged.
 
 ### Validation
