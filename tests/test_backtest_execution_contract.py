@@ -52,6 +52,8 @@ def test_backtest_enters_at_next_candle_open_and_checks_entry_bar(monkeypatch):
     assert trade.exit == pytest.approx(110.0)   # target is hit on the next bar
     assert trade.timestamp == frame.index[1]
     assert trade.risk_inr == pytest.approx(2_000.0)
+    assert trade.exit_timestamp == frame.index[2]
+    assert trade.exit_reason == "TAKE_PROFIT"
     assert len(result.signals) == 3  # overlapping signal is not silently discarded
 
 
@@ -109,3 +111,31 @@ def test_warmup_candles_are_not_counted_as_backtest_trades(monkeypatch):
     assert len(result.trades) == 1
     assert result.trades[0].timestamp == frame.index[2]
     assert result.trades[0].direction == "SELL"
+
+
+def test_same_candle_stop_and_target_uses_conservative_stop_first(monkeypatch):
+    frame = _frame()
+    frame.loc[frame.index[1], "high"] = 111.0
+    frame.loc[frame.index[1], "low"] = 94.0
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    result = backtest_strategy(strategy, "BTC-USD", frame, account="macro")
+
+    assert result.trades[0].exit == pytest.approx(95.0)
+    assert result.trades[0].exit_reason == "STOP_LOSS"
+
+
+def test_gap_through_stop_fills_at_the_next_open(monkeypatch):
+    frame = _frame()
+    frame.loc[frame.index[2], "open"] = 90.0
+    frame.loc[frame.index[2], "high"] = 111.0
+    frame.loc[frame.index[2], "low"] = 89.0
+    frame.loc[frame.index[2], "close"] = 100.0
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    result = backtest_strategy(strategy, "BTC-USD", frame, account="macro")
+
+    assert result.trades[0].exit == pytest.approx(90.0)
+    assert result.trades[0].exit_reason == "STOP_LOSS_GAP"
