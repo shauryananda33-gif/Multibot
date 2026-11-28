@@ -240,7 +240,6 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
             exit_price = float(f.close.iloc[-1])
             exit_i = len(f) - 1
 
-        direction_sign = 1.0 if signal.direction == "BUY" else -1.0
         exit_fx_rate = fx_at(f.index[exit_i])
         pnl = (exit_price - entry) * qty * direction_sign * exit_fx_rate
         risk_inr = abs(entry - sl) * qty * entry_fx_rate
