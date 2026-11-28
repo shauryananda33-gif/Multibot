@@ -1,3 +1,17 @@
+## 2026-11-28 (Session 4) — Bitcoin Added to Engulf 66 SMA 5min
+
+### Summary
+- Added `BTC-USD` to `engulfing_66_sma_5m`; the strategy now evaluates NIFTY 50, BANK NIFTY and Bitcoin on completed 5-minute candles.
+- Kept NIFTY 50 and BANK NIFTY on the dedicated `nifty_5m` account. Routed Bitcoin to the existing `macro` account outside the New York session and `ny_session` during it.
+- Reused the existing account routing rules (exactly one rule per account); no new account, account limit, risk value, exchange connection or real-money execution was introduced.
+- Updated dashboard strategy details to show exact supported assets and routed books, and synchronized README, AI context/rebuild spec, canonical notes, locked rules and What's New.
+
+### Validation
+- Initial CI caught a routing-table invariant regression (duplicate account rule). Fixed by extending the existing `macro` rule and constraining the existing `nifty_5m` rule to NSE Indices.
+- Final CI and deployment verification are pending; do not treat this feature as live until both pass.
+
+---
+
 # MULTIBOT2 — Change Log & Session Context Anchor
 
 > **Rule for future sessions:** Always read this file first before starting work so context, architectural decisions, recent fixes, and pending manual steps are never lost. Update this file whenever code, docs, or infrastructure changes are made.
