@@ -96,3 +96,7 @@ def test_hourly_engulf_backtest_preserves_one_year_history():
 
 def test_hourly_engulf_only_extends_very_short_history_for_indicator_warmup():
     assert Engulfing66SMA().data_request("BTC-USD", period="5d") == ("1h", "60d")
+
+
+def test_hourly_engulf_uses_warmup_for_one_week_request():
+    assert Engulfing66SMA().data_request("BTC-USD", period="1wk") == ("1h", "60d")
