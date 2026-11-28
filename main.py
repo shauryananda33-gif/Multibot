@@ -296,8 +296,9 @@ def _backtest_payload(strategy,symbol,period):
             st.manifest.account,
         )
     fx_rate_series = None
-    fx_conversion_source = "INR_BASE" if LIVE_ASSET_MAP[symbol].currency == "INR" else "FIXED_USD_TO_INR"
-    if LIVE_ASSET_MAP[symbol].currency == "JPY":
+    asset_currency = getattr(LIVE_ASSET_MAP[symbol], "currency", "INR")
+    fx_conversion_source = "INR_BASE" if asset_currency == "INR" else "FIXED_USD_TO_INR"
+    if asset_currency == "JPY":
         if symbol == "USDJPY=X":
             usd_jpy_close = frame["close"].astype(float)
         else:
