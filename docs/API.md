@@ -449,6 +449,15 @@ of the client contract even though the shape is upstream-defined.
   "buy_signals": 9, "sell_signals": 6,
   "trades_taken": 4,
   "planned_risk": 8000.0,             // sum of actual per-trade risk in INR
+  "signals_evaluated": 480,
+  "signal_reason_counts": {"NO_APPROVED_SETUP": 450, "BULLISH_ENGULFING_AT_66_SMA": 9, "…": 21},
+  "execution_diagnostics": {
+    "blocked_open_position": 3,
+    "blocked_daily_limit": 0,
+    "invalid_signal_levels": 0,
+    "entry_gap_skips": 1,
+    "sizing_rejections": 0
+  },
   "equity_curve": [{"timestamp": "…", "equity": 100000.0}, …], // realised at exits
   "metrics": {
     "return_pct": 0.0, "max_drawdown_pct": 0.0,
@@ -486,6 +495,7 @@ USD/JPY series to convert JPY P&L into INR; USD-quoted instruments continue to
 use the configured USD/INR conversion.
 Account routing and daily trade caps are resolved at each historical execution
 timestamp, so repeated runs do not depend on the wall-clock time of the request.
+The reason-count and execution-diagnostic maps distinguish a strategy that rarely emits signals from one whose signals are rejected by overlapping positions, daily limits, invalid levels, or entry gaps. Use these backend fields to diagnose a low trade count rather than assuming the strategy generated only that many opportunities.
 
 `rating`, `rating_label` and `breakdown` are display-only; the UI shows
 `rating_label` and omits the other two from the metrics grid.
