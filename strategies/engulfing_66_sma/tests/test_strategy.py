@@ -108,3 +108,35 @@ def test_insufficient_history_is_safe():
     )
     assert signal.direction == "NO_SIGNAL"
     assert signal.reason == "INSUFFICIENT_DATA"
+
+
+def test_risk_is_account_owned_and_target_is_two_r_not_fixed_rupees():
+    strategy = create_strategy()
+    frame = _frame(bullish=True)
+    signal = strategy.generate_signal(
+        "RELIANCE", frame, now=frame.index[-1] + pd.Timedelta(hours=1)
+    )
+
+    assert signal.direction == "BUY"
+    assert signal.metadata["risk_model"] == "ACCOUNT_RISK_BUDGET"
+    assert signal.metadata["target_r"] == 2.0
+    assert signal.metadata["stop_distance"] == pytest.approx(signal.entry - signal.stop_loss)
+    assert signal.metadata["target_distance"] == pytest.approx(signal.take_profit - signal.entry)
+    assert signal.metadata["target_distance"] == pytest.approx(2 * signal.metadata["stop_distance"])
+    assert "risk_inr" not in signal.metadata
+    assert "target_inr" not in signal.metadata
+
+
+def test_signal_diagnostics_expose_each_major_filter():
+    strategy = create_strategy()
+    frame = _frame(bullish=True)
+    signal = strategy.generate_signal(
+        "RELIANCE", frame, now=frame.index[-1] + pd.Timedelta(hours=1)
+    )
+
+    for key in (
+        "bullish_engulf", "bearish_engulf", "min_body_ok", "max_body_ok",
+        "body_larger_than_previous", "near_ma", "above_ma", "below_ma",
+        "up_trend", "down_trend", "cooldown_ok",
+    ):
+        assert key in signal.metadata
