@@ -86,7 +86,7 @@ def _validate_candles(candles: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def _simulate(frame, strategy, symbol, account, account_resolver=None):
+def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=None):
     """Causal single-position simulation using the next candle's open as fill.
 
     Signal slot i is evaluated with information available at the open of candle
@@ -103,12 +103,22 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None):
     if precomputed is not None and len(precomputed) != len(f):
         raise ValueError("Strategy backtest_signals must return one signal per input candle")
 
+    first_index = 1
+    if start_at is not None:
+        cutoff = pd.Timestamp(start_at)
+        if cutoff.tzinfo is None:
+            raise ValueError("Backtest start_at must be timezone-aware")
+        cutoff = cutoff.tz_convert(f.index.tz)
+        first_index = max(1, int(f.index.searchsorted(cutoff, side="left")))
+    if first_index >= len(f):
+        raise ValueError("No candles fall inside the requested backtest period")
+
     # Resolve all accounts represented by the historical execution timestamps,
     # not the wall-clock time at which somebody happens to request a backtest.
     if account_resolver is None:
         account_keys = {account.name.lower()}
     else:
-        account_keys = {str(account_resolver(ts)).strip().lower() for ts in f.index[1:]}
+        account_keys = {str(account_resolver(ts)).strip().lower() for ts in f.index[first_index:]}
     if not account_keys or any(not key for key in account_keys):
         raise ValueError("Backtest account routing returned an empty account")
     books = {
@@ -122,9 +132,9 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None):
     max_dd = 0.0
     exposure_bars = 0
     daily_counts = {}
-    next_eligible = 1
+    next_eligible = first_index
 
-    for i in range(1, len(f)):
+    for i in range(first_index, len(f)):
         ts = f.index[i]
         if precomputed is not None:
             signal = precomputed[i]
@@ -218,7 +228,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None):
     return signals, trades, equity, max_dd, exposure_bars, starting_balance
 
 
-def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None):
+def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None, start_at=None):
     frame = _validate_candles(candles)
     if symbol not in LIVE_ASSET_MAP:
         raise ValueError(f"Unsupported backtest symbol: {symbol}")
@@ -228,7 +238,7 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
     book = AccountState(name=account_key, starting_balance=float(ACCOUNT_SIZES[account_key]),
                         balance=float(ACCOUNT_SIZES[account_key]))
     signals, trades, equity, max_dd, exposure_bars, starting_balance = _simulate(
-        frame, strategy, symbol, book, account_resolver=account_resolver
+        frame, strategy, symbol, book, account_resolver=account_resolver, start_at=start_at
     )
     pnls = pd.Series([trade.pnl for trade in trades], dtype=float)
     wins = pnls[pnls > 0]
