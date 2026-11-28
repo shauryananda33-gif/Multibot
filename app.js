@@ -345,7 +345,7 @@ async function runBacktest() {
           <div class="bt-scroll">${sigRows}</div>
         </div>
         <div class="bt-box">
-          <div class="sec-head"><b>Trades Taken</b><small>${trades.length} completed</small></div>
+          <div class="sec-head"><b>Trades Taken</b><small>${trades.length} shown / ${res.trades_taken ?? trades.length} total</small></div>
           <div class="bt-scroll">${tradeRows}</div>
         </div>
       </div>`;
