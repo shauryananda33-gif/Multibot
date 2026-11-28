@@ -188,6 +188,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         except ValueError:
             continue
 
+        direction_sign = 1.0 if signal.direction == "BUY" else -1.0
         exit_price = None
         exit_i = i
         exit_reason = "END_OF_DATA"
