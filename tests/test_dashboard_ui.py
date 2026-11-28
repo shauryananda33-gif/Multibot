@@ -57,3 +57,9 @@ def test_backtest_keeps_generated_signals_separate_from_completed_trades():
     assert "/api/backtest?" in APP
     assert "signals" in APP and "trades" in APP
     assert "Historical Backtest" in HTML and 'id="btResults"' in HTML
+
+
+def test_tools_strategy_contract_shows_supported_assets_and_routed_books():
+    app = (ROOT / "app.js").read_text(encoding="utf-8")
+    assert 'Assets: ${esc((s.assets || []).join(", "))}' in app
+    assert 'Object.values(s.routes || {}).flat().map(acctName)' in app
