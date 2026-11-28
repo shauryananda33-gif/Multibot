@@ -441,7 +441,8 @@ of the client contract even though the shape is upstream-defined.
     "same_candle_stop_target": "stop_loss_first",
     "fees_included": false,
     "slippage_included": false,
-    "open_positions_at_end": "marked_to_last_close"
+    "open_positions_at_end": "marked_to_last_close",
+    "fx_conversion": "HISTORICAL_USDJPY_TO_INR"
   },
   "parameters": { … },
   "candle_count": 480,
@@ -477,8 +478,12 @@ Execution is causal: the signal uses the previous completed candle and enters
 at the next candle open. A stop/target gap is filled at the next available open;
 if both intrabar levels are touched and OHLC cannot establish order, the stop
 is assumed first. Fees and slippage are not modelled and are explicitly marked
-as excluded. Sharpe and Sortino use daily portfolio returns (365 observations
-per year for crypto, 252 for other asset classes), not per-trade returns.
+as excluded. Sharpe and Sortino use daily mark-to-market portfolio returns
+(365 observations per year for crypto, 252 for other asset classes), not
+per-trade returns. Maximum drawdown also includes unrealised P&L at candle
+closes while positions remain open. JPY-quoted instruments use a historical
+USD/JPY series to convert JPY P&L into INR; USD-quoted instruments continue to
+use the configured USD/INR conversion.
 Account routing and daily trade caps are resolved at each historical execution
 timestamp, so repeated runs do not depend on the wall-clock time of the request.
 
