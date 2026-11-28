@@ -30,7 +30,7 @@ It is deliberately **paper only**. It does not place live broker orders.
 - 🎨 Redesigned Mavis Dashboard v2: 3 distinct visual styles (Terminal, Neo Brutalism, Modern glassmorphism), Dark/Light modes, 5 accent-reactive palettes, and 4 background patterns (Plain, Grid, Dots, Glow).
 - 📱 Mobile-first workspace: compact Home product banner, split-pane overview, 5-equal mobile bottom nav, inline compact trade detail expansion, and color-coded Economic Calendar impact cards (High/Medium/Low).
 - 🧪 Backtest Signals & Trades ledger: displays all directional signals generated (Entry/SL/TP + reason) and all completed trades (Entry/Exit/bars + P/L), with collapsible Backtest and Clear controls.
-- 📈 New Engulf 66 SMA 5min strategy & dedicated nifty_5m account (20 daily limit, 10 max trades/asset/day), with period-aware Yahoo candle fetching in backtests.
+- 📈 Engulf 66 SMA 5min now scans NIFTY 50, BANK NIFTY and Bitcoin (BTC-USD); NSE indices stay on nifty_5m, while Bitcoin routes to Macro outside the New York session and NY Session during it. Paper-trade only; existing 5m entry/SL/TP rules are unchanged.
 - 🔇 Per-sweep scan noise is gone: Scan complete Telegram alerts stay opt-in per channel, while reminders and trade-close notifications remain active.
 - ⚡ Render & Supabase bandwidth cuts: 180s snapshot cache with stable ETags (304), gzip compression (>=512B), 150-signal history cap, and redacted Telegram channel secrets.
 
@@ -143,7 +143,7 @@ See `STRATEGY_DEVELOPER_GUIDE.md` for the exact workflow.
 | 🧠 Trend Pulse | BTC-USD, GC=F | 1D | Trend + momentum + breakout |
 | 🔎 Sweep 4H | 25-asset universe | Asset/schedule-defined | Liquidity sweep classification |
 | 🕯️ Engulf 66 SMA | Live asset universe | 1H | Engulfing entries around the 66 SMA |
-| ⚡ Engulf 66 SMA 5min | NIFTY 50, BANK NIFTY | 5M | 5-minute index engulfing around 66 SMA (ifty_5m, 10 trades/asset/day) |
+| ⚡ Engulf 66 SMA 5min | NIFTY 50, BANK NIFTY, BTC-USD | 5M | 5-minute engulfing around 66 SMA; NSE indices → nifty_5m, Bitcoin → macro / ny_session by New York session |
 
 Strategies are identified by stable IDs such as `adaptive_trend` and `sweep_v2`, while human-readable names and versions are carried separately.
 
@@ -170,6 +170,8 @@ Strategies are identified by stable IDs such as `adaptive_trend` and `sweep_v2`,
 macro       20
 nifty        5
 nifty_5m    20  (max 10 per asset: ^NSEI, ^NSEBANK)
+macro       20  (also receives BTC-USD 5m signals outside NY session)
+ny_session   3  (also receives BTC-USD 5m signals during NY session)
 ny_session   3
 sweep_4h     3
 ```
@@ -417,7 +419,7 @@ MULTIBOT2/
 │   ├── _template/             # new-strategy starter
 │   ├── adaptive_trend/        # Trend Pulse
 │   ├── engulfing_66_sma/      # Engulf 66 SMA (1H)
-│   ├── engulfing_66_sma_5m/   # Engulf 66 SMA 5min (NIFTY/BANKNIFTY)
+│   ├── engulfing_66_sma_5m/   # Engulf 66 SMA 5min (NIFTY/BANKNIFTY/BTC)
 │   └── sweep_v2/              # Sweep 4H plug-in
 │
 ├── tests/                     # canonical test suite
