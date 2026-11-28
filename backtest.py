@@ -1,6 +1,6 @@
 """Registry-driven backtesting and transparent strategy scoring."""
 from __future__ import annotations
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 import math
 import pandas as pd
 from config import ACCOUNT_SIZES, LIVE_ASSET_MAP, USD_TO_INR
@@ -23,6 +23,7 @@ class BacktestMetrics:
 class BacktestResult:
     strategy: str; strategy_version: str; symbol: str; starting_account: float
     signals: tuple[Signal,...]; trades: tuple[BacktestTrade,...]; metrics: BacktestMetrics; parameters: dict
+    diagnostics: dict = field(default_factory=dict)
 
 def _bounded_ratio(value, limit=10.0):
     if not math.isfinite(value): return limit if value>0 else -limit
@@ -144,6 +145,13 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
     exposure_bars = 0
     daily_counts = {}
     daily_equity = {}
+    execution_diagnostics = {
+        "blocked_open_position": 0,
+        "blocked_daily_limit": 0,
+        "invalid_signal_levels": 0,
+        "entry_gap_skips": 0,
+        "sizing_rejections": 0,
+    }
     next_eligible = first_index
 
     for i in range(first_index, len(f)):
@@ -156,9 +164,14 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
 
         # Signals are retained even while a position is open; only execution
         # is blocked until the previous position has exited.
-        if i < next_eligible or not signal.is_directional:
+        if i < next_eligible:
+            if signal.is_directional:
+                execution_diagnostics["blocked_open_position"] += 1
+            continue
+        if not signal.is_directional:
             continue
         if signal.stop_loss is None or signal.take_profit is None:
+            execution_diagnostics["invalid_signal_levels"] += 1
             continue
 
         account_key = str(account_resolver(ts)).strip().lower() if account_resolver else account.name.lower()
@@ -168,6 +181,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         day = ts.tz_convert("Asia/Kolkata").date()
         day_key = (account_key, day)
         if daily_counts.get(day_key, 0) >= book.daily_trade_limit:
+            execution_diagnostics["blocked_daily_limit"] += 1
             continue
 
         # The signal is confirmed using the previous completed candle. A
@@ -178,14 +192,17 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         reference_entry = float(signal.entry or f.close.iloc[i - 1])
         if signal.direction == "BUY":
             if not sl < reference_entry < tp or not sl < entry < tp:
+                execution_diagnostics["entry_gap_skips"] += 1
                 continue
         else:
             if not tp < reference_entry < sl or not tp < entry < sl:
+                execution_diagnostics["entry_gap_skips"] += 1
                 continue
         entry_fx_rate = fx_at(ts)
         try:
             qty = quantity_for_risk(entry, sl, account=book, fx_rate=entry_fx_rate)
         except ValueError:
+            execution_diagnostics["sizing_rejections"] += 1
             continue
 
         direction_sign = 1.0 if signal.direction == "BUY" else -1.0
@@ -255,7 +272,10 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
         next_eligible = exit_i + 1
 
-    return signals, trades, equity, max_dd, exposure_bars, starting_balance, len(f) - first_index, daily_equity
+    return (
+        signals, trades, equity, max_dd, exposure_bars, starting_balance,
+        len(f) - first_index, daily_equity, execution_diagnostics,
+    )
 
 
 def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None, start_at=None, fx_rate_series=None):
@@ -273,7 +293,7 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
         fx_rate_series = pd.to_numeric(fx_rate_series.reindex(frame.index), errors="coerce")
         if fx_rate_series.isna().any() or (fx_rate_series <= 0).any() or not fx_rate_series.map(math.isfinite).all():
             raise ValueError("Historical FX conversion does not cover every backtest candle")
-    signals, trades, equity, max_dd, exposure_bars, starting_balance, period_candles, daily_equity = _simulate(
+    signals, trades, equity, max_dd, exposure_bars, starting_balance, period_candles, daily_equity, execution_diagnostics = _simulate(
         frame, strategy, symbol, book, account_resolver=account_resolver,
         start_at=start_at, fx_rate_series=fx_rate_series,
     )
@@ -323,4 +343,10 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
     return BacktestResult(
         strategy.manifest.name, strategy.manifest.version, symbol, starting_balance,
         tuple(signals), tuple(trades), metrics, parameters or strategy.validate_config({}),
+        {
+            "signals_evaluated": len(signals),
+            "directional_signals": sum(signal.is_directional for signal in signals),
+            "executed_trades": len(trades),
+            **execution_diagnostics,
+        },
     )
