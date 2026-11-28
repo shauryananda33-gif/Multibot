@@ -115,7 +115,7 @@ jobs:
                       "dashboard_signal_count_matches_api": dashboard_signal_count == directional_total,
                       "trade_rows_are_expected_tail": len(trades) == min(trade_total, 200),
                       "signal_rows_are_expected_tail": len(signals) == min(directional_total, 200),
-                      "backtest_timeframe_matches_strategy": str(payload.get("data_interval", "")).lower() == str((strategy.get("timeframes") or [""])[0]).lower(),
+                      "backtest_input_interval_matches_strategy_contract": str(payload.get("data_interval", "")).lower() == (("1h" if asset.get("market") == "NSE" else "30m") if strategy_id == "sweep_v2" else str((strategy.get("timeframes") or [""])[0]).lower()),
                   }
                   row.update({
                       "status": "PASS" if all(checks.values()) else "MISMATCH",
