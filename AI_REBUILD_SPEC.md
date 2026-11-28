@@ -94,7 +94,7 @@ sweep_4h    limit 3
 
 Risk is ₹2,000 per trade and leverage is 1x.
 
-A strategy declares which account it uses. The core account/risk engine remains authoritative.
+A strategy declares a fallback account; the routing table may select an account by strategy, asset group and New York session. The core account/risk engine remains authoritative.
 
 ---
 
@@ -1092,12 +1092,13 @@ Engulf 66 SMA 1.0.2
 Engulf 66 SMA 5min 1.0.0
     id           engulfing_66_sma_5m
     timeframes   5m
-    assets       2 (^NSEI, ^NSEBANK)
+    assets       3 (^NSEI, ^NSEBANK, BTC-USD)
     account      nifty_5m
     schedule     completed_candle
     parameters   same as engulfing_66_sma + max_trades_per_asset 10
-    notes        data_request() asks for 5m/5d. Dedicated nifty_5m account
-                 (₹100,000, ₹2,000 risk, limit 20 total / 10 per asset).
+    notes        data_request() asks for 5m/5d. NSE indices route to nifty_5m
+                 (20 daily trades, max 10 per asset); BTC-USD routes to macro
+                 outside New York session and ny_session during it. Paper only.
 
 Sweep 4H 2.1.0
     id           sweep_v2
