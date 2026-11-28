@@ -95,3 +95,17 @@ def test_backtest_rejects_duplicate_timestamps():
     frame = pd.concat([frame, frame.iloc[[-1]]])
     with pytest.raises(ValueError, match="duplicate timestamps"):
         backtest_strategy(AdaptiveTrendMomentum(), "BTC-USD", frame, account="macro")
+
+
+def test_warmup_candles_are_not_counted_as_backtest_trades(monkeypatch):
+    frame = _frame()
+    strategy = AdaptiveTrendMomentum()
+    monkeypatch.setattr(strategy, "backtest_signals", lambda symbol, candles: _signals(candles))
+
+    result = backtest_strategy(
+        strategy, "BTC-USD", frame, account="macro", start_at=frame.index[2]
+    )
+
+    assert len(result.trades) == 1
+    assert result.trades[0].timestamp == frame.index[2]
+    assert result.trades[0].direction == "SELL"
