@@ -167,12 +167,10 @@ Strategies are identified by stable IDs such as `adaptive_trend` and `sweep_v2`,
 ### Account limits
 
 ```text
-macro       20
+macro       20  (also receives BTC-USD 5m signals outside NY session)
 nifty        5
 nifty_5m    20  (max 10 per asset: ^NSEI, ^NSEBANK)
-macro       20  (also receives BTC-USD 5m signals outside NY session)
 ny_session   3  (also receives BTC-USD 5m signals during NY session)
-ny_session   3
 sweep_4h     3
 ```
 
