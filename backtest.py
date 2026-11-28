@@ -87,7 +87,7 @@ def _validate_candles(candles: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=None):
+def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=None, fx_rate_series=None):
     """Causal single-position simulation using the next candle's open as fill.
 
     Signal slot i is evaluated with information available at the open of candle
@@ -98,7 +98,17 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
     trades = []
     f = frame
     asset = LIVE_ASSET_MAP[symbol]
-    fx_rate = 1.0 if asset.currency == "INR" else USD_TO_INR
+    if asset.currency == "JPY" and fx_rate_series is None:
+        raise ValueError("JPY-quoted backtests require a historical USD/JPY conversion series")
+    base_fx_rate = 1.0 if asset.currency == "INR" else USD_TO_INR
+
+    def fx_at(timestamp):
+        if fx_rate_series is None:
+            return base_fx_rate
+        value = float(fx_rate_series.loc[timestamp])
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"Invalid historical INR conversion rate at {timestamp}")
+        return value
 
     precomputed = strategy.backtest_signals(symbol, f)
     if precomputed is not None and len(precomputed) != len(f):
@@ -171,8 +181,9 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         else:
             if not tp < reference_entry < sl or not tp < entry < sl:
                 continue
+        entry_fx_rate = fx_at(ts)
         try:
-            qty = quantity_for_risk(entry, sl, account=book, fx_rate=fx_rate)
+            qty = quantity_for_risk(entry, sl, account=book, fx_rate=entry_fx_rate)
         except ValueError:
             continue
 
@@ -217,8 +228,9 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
             exit_i = len(f) - 1
 
         direction_sign = 1.0 if signal.direction == "BUY" else -1.0
-        pnl = (exit_price - entry) * qty * direction_sign * fx_rate
-        risk_inr = abs(entry - sl) * qty * fx_rate
+        exit_fx_rate = fx_at(f.index[exit_i])
+        pnl = (exit_price - entry) * qty * direction_sign * exit_fx_rate
+        risk_inr = abs(entry - sl) * qty * entry_fx_rate
         equity += pnl
         peak = max(peak, equity)
         max_dd = max(max_dd, (peak - equity) / peak * 100 if peak > 0 else 0.0)
@@ -233,7 +245,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
     return signals, trades, equity, max_dd, exposure_bars, starting_balance, len(f) - first_index
 
 
-def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None, start_at=None):
+def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None, start_at=None, fx_rate_series=None):
     frame = _validate_candles(candles)
     if symbol not in LIVE_ASSET_MAP:
         raise ValueError(f"Unsupported backtest symbol: {symbol}")
@@ -242,8 +254,15 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
         raise ValueError(f"Unknown backtest account: {account_key}")
     book = AccountState(name=account_key, starting_balance=float(ACCOUNT_SIZES[account_key]),
                         balance=float(ACCOUNT_SIZES[account_key]))
+    if fx_rate_series is not None:
+        if not isinstance(fx_rate_series, pd.Series) or not isinstance(fx_rate_series.index, pd.DatetimeIndex) or fx_rate_series.index.tz is None:
+            raise ValueError("Historical FX conversion must use a timezone-aware DatetimeIndex")
+        fx_rate_series = pd.to_numeric(fx_rate_series.reindex(frame.index), errors="coerce")
+        if fx_rate_series.isna().any() or (fx_rate_series <= 0).any() or not fx_rate_series.map(math.isfinite).all():
+            raise ValueError("Historical FX conversion does not cover every backtest candle")
     signals, trades, equity, max_dd, exposure_bars, starting_balance, period_candles = _simulate(
-        frame, strategy, symbol, book, account_resolver=account_resolver, start_at=start_at
+        frame, strategy, symbol, book, account_resolver=account_resolver,
+        start_at=start_at, fx_rate_series=fx_rate_series,
     )
     pnls = pd.Series([trade.pnl for trade in trades], dtype=float)
     wins = pnls[pnls > 0]
