@@ -2,7 +2,7 @@ name: Python CI
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main, "fix/**", "audit/strategy-dashboard-matrix"]
   pull_request:
     branches: [main]
 
