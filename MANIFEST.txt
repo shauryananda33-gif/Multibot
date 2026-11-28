@@ -18,7 +18,7 @@ Architecture
 Built-in strategies
 - Trend Pulse 1.0.0 (adaptive_trend): 2 assets, 1D.
 - Engulf 66 SMA 1.0.2 (engulfing_66_sma): 25 assets, 1h.
-- Engulf 66 SMA 5min 1.0.0 (engulfing_66_sma_5m): NIFTY indices, 5m.
+- Engulf 66 SMA 5min 1.0.0 (engulfing_66_sma_5m): ^NSEI, ^NSEBANK and BTC-USD, 5m; NSE indices → nifty_5m, Bitcoin → macro outside NY / ny_session during NY.
 - Sweep 4H 2.1.0 (sweep_v2): 25 assets, 1h/4h canonical sweep schedules.
 
 Locked rules
