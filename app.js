@@ -265,7 +265,7 @@ async function loadTools() {
   $("toolsStratCount").textContent = `${strats.length} strategies · ${(d.universe?.count || 25)} assets`;
   $("toolsContract").innerHTML = strats.map((s) => `
     <div class="ledger-row"><div class="row-top"><span class="row-title">${esc(s.name)} <small class="row-meta">v${esc(s.version)}</small></span><span class="badge closed">${esc((s.timeframes || []).join(","))}</span></div>
-    <div class="row-bot row-meta"><span>${(s.assets || []).length} assets</span><span>Books: ${esc([...new Set(Object.values(s.routes || {}).flat().map(acctName))].join(", ") || acctName(s.account))}</span></div></div>`).join("");
+    <div class="row-bot row-meta"><span>Assets: ${esc((s.assets || []).join(", "))}</span><span>Books: ${esc([...new Set(Object.values(s.routes || {}).flat().map(acctName))].join(", ") || acctName(s.account))}</span></div></div>`).join("");
 
   try {
     const [sr, nr] = await Promise.all([fetch("/api/settings"), fetch("/api/notifications")]);
