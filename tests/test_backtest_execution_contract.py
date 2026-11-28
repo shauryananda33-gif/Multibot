@@ -55,6 +55,7 @@ def test_backtest_enters_at_next_candle_open_and_checks_entry_bar(monkeypatch):
     assert trade.exit_timestamp == frame.index[2]
     assert trade.exit_reason == "TAKE_PROFIT"
     assert len(result.signals) == 3  # overlapping signal is not silently discarded
+    assert result.diagnostics["blocked_open_position"] == 1
 
 
 def test_backtest_uses_historical_account_routing_not_request_time(monkeypatch):
