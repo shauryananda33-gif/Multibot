@@ -11,6 +11,7 @@ from strategies.base import Signal
 class BacktestTrade:
     timestamp: pd.Timestamp; direction: str; entry: float; exit: float; pnl: float; bars_held: int
     account: str = ""; risk_inr: float = 0.0
+    exit_timestamp: pd.Timestamp | None = None; exit_reason: str = ""
 
 @dataclass(frozen=True)
 class BacktestMetrics:
@@ -27,20 +28,20 @@ def _bounded_ratio(value, limit=10.0):
     if not math.isfinite(value): return limit if value>0 else -limit
     return float(max(-limit,min(limit,value)))
 
-def _annualized_sharpe(returns):
+def _annualized_sharpe(returns, periods_per_year=252):
     if len(returns)<2: return 0.0
     deviation=float(returns.std(ddof=1))
     if not math.isfinite(deviation) or deviation<=1e-12: return 0.0
-    return _bounded_ratio(float(returns.mean()/deviation*math.sqrt(252)))
+    return _bounded_ratio(float(returns.mean()/deviation*math.sqrt(periods_per_year)))
 
-def _sortino(returns):
+def _sortino(returns, periods_per_year=252):
     if len(returns)<2: return 0.0
     mean=float(returns.mean())
     downside=returns[returns<0]
     if len(downside)==0: return 10.0 if mean>0 else 0.0
     d=float(downside.std(ddof=1)) if len(downside)>1 else abs(float(downside.iloc[0]))
     if not math.isfinite(d) or d<=1e-12: return 10.0 if mean>0 else 0.0
-    return _bounded_ratio(float(mean/d*math.sqrt(252)))
+    return _bounded_ratio(float(mean/d*math.sqrt(periods_per_year)))
 
 def score_metrics(metrics_raw):
     # Transparent bounded component score. Extremes are capped to avoid one metric dominating.
@@ -165,10 +166,10 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         tp = float(signal.take_profit)
         reference_entry = float(signal.entry or f.close.iloc[i - 1])
         if signal.direction == "BUY":
-            if not sl < reference_entry < tp:
+            if not sl < reference_entry < tp or not sl < entry < tp:
                 continue
         else:
-            if not tp < reference_entry < sl:
+            if not tp < reference_entry < sl or not tp < entry < sl:
                 continue
         try:
             qty = quantity_for_risk(entry, sl, account=book, fx_rate=fx_rate)
@@ -177,6 +178,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
 
         exit_price = None
         exit_i = i
+        exit_reason = "END_OF_DATA"
         for j in range(i, len(f)):
             op = float(f.open.iloc[j])
             hi = float(f.high.iloc[j])
@@ -185,29 +187,29 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
                 # Gaps fill at the open; otherwise intrabar stop is evaluated
                 # before target when OHLC cannot reveal which happened first.
                 if op <= sl:
-                    exit_price, exit_i = op, j
+                    exit_price, exit_i, exit_reason = op, j, "STOP_LOSS_GAP"
                     break
                 if op >= tp:
-                    exit_price, exit_i = op, j
+                    exit_price, exit_i, exit_reason = op, j, "TAKE_PROFIT_GAP"
                     break
                 if lo <= sl:
-                    exit_price, exit_i = sl, j
+                    exit_price, exit_i, exit_reason = sl, j, "STOP_LOSS"
                     break
                 if hi >= tp:
-                    exit_price, exit_i = tp, j
+                    exit_price, exit_i, exit_reason = tp, j, "TAKE_PROFIT"
                     break
             else:
                 if op >= sl:
-                    exit_price, exit_i = op, j
+                    exit_price, exit_i, exit_reason = op, j, "STOP_LOSS_GAP"
                     break
                 if op <= tp:
-                    exit_price, exit_i = op, j
+                    exit_price, exit_i, exit_reason = op, j, "TAKE_PROFIT_GAP"
                     break
                 if hi >= sl:
-                    exit_price, exit_i = sl, j
+                    exit_price, exit_i, exit_reason = sl, j, "STOP_LOSS"
                     break
                 if lo <= tp:
-                    exit_price, exit_i = tp, j
+                    exit_price, exit_i, exit_reason = tp, j, "TAKE_PROFIT"
                     break
 
         if exit_price is None:
@@ -221,11 +223,14 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         peak = max(peak, equity)
         max_dd = max(max_dd, (peak - equity) / peak * 100 if peak > 0 else 0.0)
         exposure_bars += max(1, exit_i - i + 1)
-        trades.append(BacktestTrade(ts, signal.direction, entry, exit_price, pnl, exit_i - i + 1, account_key, risk_inr))
+        trades.append(BacktestTrade(
+            ts, signal.direction, entry, exit_price, pnl, exit_i - i + 1,
+            account_key, risk_inr, f.index[exit_i], exit_reason,
+        ))
         daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
         next_eligible = exit_i + 1
 
-    return signals, trades, equity, max_dd, exposure_bars, starting_balance
+    return signals, trades, equity, max_dd, exposure_bars, starting_balance, len(f) - first_index
 
 
 def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=None, account_resolver=None, start_at=None):
@@ -237,26 +242,41 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
         raise ValueError(f"Unknown backtest account: {account_key}")
     book = AccountState(name=account_key, starting_balance=float(ACCOUNT_SIZES[account_key]),
                         balance=float(ACCOUNT_SIZES[account_key]))
-    signals, trades, equity, max_dd, exposure_bars, starting_balance = _simulate(
+    signals, trades, equity, max_dd, exposure_bars, starting_balance, period_candles = _simulate(
         frame, strategy, symbol, book, account_resolver=account_resolver, start_at=start_at
     )
     pnls = pd.Series([trade.pnl for trade in trades], dtype=float)
     wins = pnls[pnls > 0]
     losses = pnls[pnls < 0]
     pf = float(wins.sum() / abs(losses.sum())) if losses.sum() != 0 else (float("inf") if wins.sum() > 0 else 0.0)
-    returns = pnls / starting_balance if len(pnls) else pd.Series(dtype=float)
+    # Risk ratios use daily portfolio returns, not trade returns mislabeled as
+    # daily observations. Include zero-return trading days for a fair sample.
+    period_index = frame.index
+    if start_at is not None:
+        cutoff = pd.Timestamp(start_at).tz_convert(frame.index.tz)
+        period_index = period_index[period_index >= cutoff]
+    trading_days = pd.DatetimeIndex(period_index.normalize().unique()).sort_values()
+    if trades:
+        exit_days = pd.DatetimeIndex([trade.exit_timestamp for trade in trades]).normalize()
+        daily_pnl = pd.Series([trade.pnl for trade in trades], index=exit_days).groupby(level=0).sum()
+        daily_pnl = daily_pnl.reindex(trading_days, fill_value=0.0)
+    else:
+        daily_pnl = pd.Series(0.0, index=trading_days, dtype=float)
+    prior_equity = (starting_balance + daily_pnl.cumsum()).shift(1).fillna(starting_balance)
+    returns = daily_pnl.divide(prior_equity.replace(0.0, float("nan"))).fillna(0.0)
+    periods_per_year = 365 if LIVE_ASSET_MAP[symbol].asset_type == "crypto" else 252
     win_rate = float((pnls > 0).mean() * 100) if len(pnls) else 0.0
     average = float(pnls.mean()) if len(pnls) else 0.0
     streak = max_streak = 0
     for value in pnls:
         streak = streak + 1 if value < 0 else 0
         max_streak = max(max_streak, streak)
-    exposure = min(100.0, exposure_bars / max(1, len(frame)) * 100)
+    exposure = min(100.0, exposure_bars / max(1, period_candles) * 100)
     raw = {
         "return_pct": (equity / starting_balance - 1) * 100 if starting_balance else 0.0,
         "max_drawdown_pct": max_dd,
-        "sharpe": _annualized_sharpe(returns),
-        "sortino": _sortino(returns),
+        "sharpe": _annualized_sharpe(returns, periods_per_year),
+        "sortino": _sortino(returns, periods_per_year),
         "win_rate_pct": win_rate,
         "profit_factor": pf,
         "number_of_trades": len(trades),
