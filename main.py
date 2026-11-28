@@ -274,6 +274,17 @@ def _backtest_payload(strategy,symbol,period):
     frame=frame.sort_index()
     if frame.index.has_duplicates:
         raise ValueError("Backtest data contains duplicate candle timestamps")
+    # Verify that the provider/cache actually supplied the requested warm-up
+    # window. A short stale frame must never masquerade as a full-year run.
+    fetch_start = YahooProvider._period_start(data_period)
+    if fetch_start is not None and len(frame):
+        actual_start = frame.index[0].tz_convert("UTC")
+        if actual_start > fetch_start + pd.Timedelta(days=5):
+            raise ValueError(
+                f"Incomplete historical data for {symbol}: requested {data_period}, "
+                f"but candles begin at {frame.index[0].isoformat()}"
+            )
+    requested_start = YahooProvider._period_start(period)
     # Backtests route on the same table as live dispatch, so a backtest of an
     # asset is charged to the account that would actually trade it.
     def historical_account(execution_timestamp):
@@ -286,7 +297,7 @@ def _backtest_payload(strategy,symbol,period):
         )
     result=backtest_strategy(
         st, symbol, frame, account=st.manifest.account,
-        account_resolver=historical_account,
+        account_resolver=historical_account, start_at=requested_start,
     )
     m=result.metrics
     daily={}
@@ -311,7 +322,7 @@ def _backtest_payload(strategy,symbol,period):
     for trade in result.trades:
         equity += float(trade.pnl)
         equity_curve.append({"timestamp": trade.timestamp.isoformat(), "equity": round(equity, 2)})
-    return {"ok":True,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":m.profit_factor,"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held,"account":x.account,"risk_inr":x.risk_inr} for x in result.trades][-200:],"generated_at":now().isoformat()}
+    return {"ok":True,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"backtest_start":(requested_start.tz_convert(frame.index.tz).isoformat() if requested_start is not None else frame.index[0].isoformat()),"warmup_candles":int(frame.index.searchsorted(requested_start.tz_convert(frame.index.tz),side="left")) if requested_start is not None else 0,"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":m.profit_factor,"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held,"account":x.account,"risk_inr":x.risk_inr} for x in result.trades][-200:],"generated_at":now().isoformat()}
 def _scan_error_alert_state(strategy_ids, entries=None):
     """Persisted incident rows for the dashboard's scan diagnostics (no secrets).
 
