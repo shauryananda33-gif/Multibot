@@ -148,16 +148,31 @@ class Engulfing66SMA(Strategy):
             bullish = bullish and c > ph and o < pl
             bearish = bearish and c < pl and o > ph
         atr_value = float(current_atr)
-        size_ok = body >= cfg["min_body_atr"] * atr_value and body <= cfg["max_body_atr"] * atr_value and body > previous_body
+        min_body_ok = body >= cfg["min_body_atr"] * atr_value
+        max_body_ok = body <= cfg["max_body_atr"] * atr_value
+        body_larger_than_previous = body > previous_body
+        size_ok = min_body_ok and max_body_ok and body_larger_than_previous
         zone = cfg["zone_atr"] * atr_value
         near_ma = l <= float(current_sma) + zone and h >= float(current_sma) - zone
         slope = float(current_sma) - float(slope_base)
         up_trend = slope >= cfg["min_slope_atr"] * atr_value
         down_trend = slope <= -cfg["min_slope_atr"] * atr_value
-        long_raw = bullish and size_ok and near_ma and c > float(current_sma) and up_trend
-        short_raw = bearish and size_ok and near_ma and c < float(current_sma) and down_trend
+        above_ma = c > float(current_sma)
+        below_ma = c < float(current_sma)
+        long_raw = bullish and size_ok and near_ma and above_ma and up_trend
+        short_raw = bearish and size_ok and near_ma and below_ma and down_trend
         cooldown_ok = index - last_signal_index >= cfg["cooldown"]
-        diagnostics = {"sma": float(current_sma), "atr": atr_value, "body": body, "previous_body": previous_body, "slope": slope, "near_ma": bool(near_ma), "up_trend": bool(up_trend), "down_trend": bool(down_trend), "cooldown_ok": bool(cooldown_ok)}
+        diagnostics = {
+            "sma": float(current_sma), "atr": atr_value, "body": body,
+            "previous_body": previous_body, "slope": slope, "zone": zone,
+            "bullish_engulf": bool(bullish), "bearish_engulf": bool(bearish),
+            "min_body_ok": bool(min_body_ok), "max_body_ok": bool(max_body_ok),
+            "body_larger_than_previous": bool(body_larger_than_previous),
+            "size_ok": bool(size_ok), "near_ma": bool(near_ma),
+            "above_ma": bool(above_ma), "below_ma": bool(below_ma),
+            "up_trend": bool(up_trend), "down_trend": bool(down_trend),
+            "cooldown_ok": bool(cooldown_ok),
+        }
         if not cooldown_ok:
             return False, "COOLDOWN", diagnostics
         if long_raw:
@@ -200,8 +215,12 @@ class Engulfing66SMA(Strategy):
                     stop_loss, take_profit = entry - stop_distance, entry + target_distance
                 else:
                     stop_loss, take_profit = entry + stop_distance, entry - target_distance
-                diagnostics.update({"entry": entry, "stop_loss": stop_loss, "take_profit": take_profit,
-                                    "risk_reward": cfg["target_r"], "risk_inr": 2000.0, "target_inr": 4000.0})
+                diagnostics.update({
+                    "entry": entry, "stop_loss": stop_loss, "take_profit": take_profit,
+                    "stop_distance": stop_distance, "target_distance": target_distance,
+                    "target_r": cfg["target_r"], "risk_reward": cfg["target_r"],
+                    "risk_model": "ACCOUNT_RISK_BUDGET",
+                })
                 result.append(Signal(self.manifest.name, self.manifest.version, symbol, direction,
                                      timestamp, str(self.manifest.timeframes[0]).upper(), reason, entry, stop_loss, take_profit, diagnostics))
             else:
@@ -239,5 +258,10 @@ class Engulfing66SMA(Strategy):
             stop_loss, take_profit = entry - stop_distance, entry + target_distance
         else:
             stop_loss, take_profit = entry + stop_distance, entry - target_distance
-        final_metadata.update({"entry": entry, "stop_loss": stop_loss, "take_profit": take_profit, "risk_reward": cfg["target_r"], "risk_inr": 2000.0, "target_inr": 4000.0})
+        final_metadata.update({
+            "entry": entry, "stop_loss": stop_loss, "take_profit": take_profit,
+            "stop_distance": stop_distance, "target_distance": target_distance,
+            "target_r": cfg["target_r"], "risk_reward": cfg["target_r"],
+            "risk_model": "ACCOUNT_RISK_BUDGET",
+        })
         return Signal(self.manifest.name, self.manifest.version, symbol, final_direction, timestamp, str(self.manifest.timeframes[0]).upper(), final_reason, entry, stop_loss, take_profit, final_metadata)
