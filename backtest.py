@@ -144,10 +144,14 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
     max_dd = 0.0
     exposure_bars = 0
     daily_counts = {}
+    asset_daily_counts = {}
     daily_equity = {}
+    max_per_asset_setting = (strategy.manifest.parameters.get("max_trades_per_asset") or {}).get("default")
+    max_per_asset = int(max_per_asset_setting) if max_per_asset_setting is not None else None
     execution_diagnostics = {
         "blocked_open_position": 0,
         "blocked_daily_limit": 0,
+        "blocked_asset_daily_limit": 0,
         "invalid_signal_levels": 0,
         "entry_gap_skips": 0,
         "sizing_rejections": 0,
@@ -182,6 +186,10 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         day_key = (account_key, day)
         if daily_counts.get(day_key, 0) >= book.daily_trade_limit:
             execution_diagnostics["blocked_daily_limit"] += 1
+            continue
+        asset_day_key = (account_key, symbol, day)
+        if max_per_asset is not None and asset_daily_counts.get(asset_day_key, 0) >= max_per_asset:
+            execution_diagnostics["blocked_asset_daily_limit"] += 1
             continue
 
         # The signal is confirmed using the previous completed candle. A
@@ -270,6 +278,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
             account_key, risk_inr, f.index[exit_i], exit_reason,
         ))
         daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
+        asset_daily_counts[asset_day_key] = asset_daily_counts.get(asset_day_key, 0) + 1
         next_eligible = exit_i + 1
 
     return (
@@ -340,6 +349,13 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
         raw["average_trade"], raw["max_losing_streak"], raw["exposure_pct"],
         raw["risk_adjusted_performance"], rating, label, breakdown,
     )
+    strategy_filters = {}
+    for signal in signals:
+        for key, value in (signal.metadata or {}).items():
+            if isinstance(value, bool):
+                counts = strategy_filters.setdefault(key, {"passed": 0, "failed": 0})
+                counts["passed" if value else "failed"] += 1
+
     return BacktestResult(
         strategy.manifest.name, strategy.manifest.version, symbol, starting_balance,
         tuple(signals), tuple(trades), metrics, parameters or strategy.validate_config({}),
@@ -347,6 +363,8 @@ def backtest_strategy(strategy, symbol, candles, *, account=None, parameters=Non
             "signals_evaluated": len(signals),
             "directional_signals": sum(signal.is_directional for signal in signals),
             "executed_trades": len(trades),
+            "strategy_filters": strategy_filters,
+            "max_trades_per_asset_per_day": max_per_asset,
             **execution_diagnostics,
         },
     )
