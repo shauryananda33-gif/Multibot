@@ -79,6 +79,8 @@ def test_built_in_routing_matches_the_specified_table():
     assert routed[("engulfing_66_sma", "NSE Indices", True)] == "nifty"
     assert routed[("adaptive_trend", "Global Markets", False)] == "macro"
     assert routed[("adaptive_trend", "Global Markets", True)] == "ny_session"
+    assert routed[("engulfing_66_sma_5m", "Global Markets", False)] == "macro"
+    assert routed[("engulfing_66_sma_5m", "Global Markets", True)] == "ny_session"
     assert routed[("sweep_v2", "Global Markets", False)] == "sweep_4h"
     assert routed[("sweep_v2", "Global Markets", True)] == "ny_session"
 
