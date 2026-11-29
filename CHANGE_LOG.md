@@ -1,3 +1,16 @@
+## 2026-11-29 — 5m Bitcoin Market-Data Resilience
+
+### Summary
+- Live `engulfing_66_sma_5m` scans now request a bounded 5-day candle window instead of repeatedly downloading 30 days of 5-minute history. Historical backtests retain their explicitly requested periods, including 30d/60d.
+- The live Yahoo provider now persists normalized candle frames in the shared market-data cache. During a Yahoo outage or rate-limit cooldown, the existing 5-minute stale-cache policy can reuse recent verified candles rather than immediately reporting no market data.
+- Paper mode and signal-freshness checks remain unchanged; stale candles cannot bypass completed-candle or signal freshness gates.
+
+### Verification
+- Added regression coverage for the live 5m scan lookback and preservation of explicit historical periods.
+- Full CI and a live BTC scan still need to pass after this branch is pushed; no merge or deployment is included in this change.
+
+---
+
 ## 2026-11-28 (Session 5) — Backtest Backend Correctness Repair
 
 ### Summary
