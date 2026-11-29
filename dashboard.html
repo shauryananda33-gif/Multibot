@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261129.1">
-  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261128.3">
-  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261128.3">
+  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261129.2">
+  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261129.2">
+  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261129.2">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
 </head>
@@ -72,20 +72,16 @@
       <section id="page-overview" class="page active">
         <div class="home-banner">
           <div class="banner-left">
-            <div class="banner-eyebrow">MULTIBOT2 · PAPER EXECUTION ENGINE</div>
-            <h1 class="banner-title">Mavis Terminal</h1>
-            <p class="banner-sub">4 strategies · 25-asset universe · 5 isolated books · live Yahoo candles</p>
+            <div class="banner-eyebrow">MULTIBOT2 · ALGO PAPER ENGINE</div>
+            <h1 class="banner-title">Mavis Trading Bot</h1>
+            <p class="banner-sub">Automated multi-strategy paper trading &amp; causal backtesting across 25 NSE &amp; global assets.</p>
           </div>
-          <div class="banner-right">
-            <div class="banner-stat">
-              <small>PORTFOLIO</small>
-              <strong id="bannerEquity" class="mono">—</strong>
-            </div>
-            <button class="btn primary" data-page-link="tools" type="button">Backtest →</button>
+          <div class="banner-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="16 7 21 7 21 12"/></svg>
           </div>
         </div>
 
-        <div class="kpi-bar">
+        <div class="kpi-bar inline">
           <div class="kpi-item"><small>EQUITY</small><strong id="ovEquity">—</strong></div>
           <div class="kpi-item"><small>NET P/L</small><strong id="ovPnl">—</strong></div>
           <div class="kpi-item"><small>OPEN</small><strong id="ovOpen">0</strong></div>
@@ -131,7 +127,8 @@
         </div>
 
         <div class="rule-footer">
-          <span>1× Leverage</span>·<span>₹2,000 Base Risk</span>·<span>1h Freshness</span>·<span>25 Assets</span>·<span>4 Strategies</span>
+          <b class="rule-title">RISK RULES</b>
+          <span>1× Leverage</span><span>₹2,000 Risk</span><span>1h Freshness</span><span>25 Assets</span><span>4 Strategies</span>
         </div>
       </section>
 
@@ -150,7 +147,7 @@
           <div><h2>History</h2><small id="histSummary">0 trades</small></div>
           <button class="btn" id="histRefreshBtn" type="button">↻ Refresh</button>
         </div>
-        <div class="kpi-bar three">
+        <div class="kpi-bar three inline">
           <div class="kpi-item"><small>CLOSED</small><strong id="histClosed">0</strong></div>
           <div class="kpi-item"><small id="histDailyLbl">DAY P/L</small><strong id="histDailyPnl">—</strong></div>
           <div class="kpi-item"><small>WIN RATE</small><strong id="histWinRate">—</strong></div>
@@ -180,7 +177,7 @@
             <button class="chip" data-impact="Low" type="button">Low</button>
           </div>
         </div>
-        <div class="kpi-bar">
+        <div class="kpi-bar inline">
           <div class="kpi-item"><small>ALL</small><strong id="calAll">0</strong></div>
           <div class="kpi-item"><small>HIGH</small><strong id="calHigh" class="neg">0</strong></div>
           <div class="kpi-item"><small>MEDIUM</small><strong id="calMed" class="warn">0</strong></div>
@@ -192,14 +189,15 @@
       <!-- TOOLS -->
       <section id="page-tools" class="page">
         <div class="page-bar">
-          <div><h2>Tools</h2><small>Style, Backtest & System State</small></div>
+          <div><h2>Tools</h2><small>Style, Backtest & System</small></div>
           <span class="ro-badge">Public Read-Only</span>
         </div>
 
         <details class="pane-section boxed">
           <summary class="sec-head clickable"><b>Appearance</b><small id="appearSummary">Terminal · Dark · Emerald · Grid</small></summary>
           <div class="tool-grid">
-            <div class="tool-row"><span>Style</span><div class="chip-row"><button class="chip" data-style-set="terminal" type="button">Terminal</button><button class="chip" data-style-set="neo" type="button">Neo Brutalism</button><button class="chip" data-style-set="modern" type="button">Modern</button></div></div>
+            <div class="tool-row"><span>Style</span><div class="chip-row"><button class="chip" data-style-set="terminal" type="button">Terminal</button><button class="chip" data-style-set="neo" type="button">Neo Brutalism</button><button class="chip" data-style-set="modern" type="button">Modern</button><button class="chip" data-style-set="purple" type="button">Apple Purple</button></div></div>
+            <div class="tool-row" id="cornersRow"><span>Corners</span><div class="chip-row"><button class="chip" data-corners="square" type="button">Square</button><button class="chip" data-corners="rounded" type="button">Rounded</button></div></div>
             <div class="tool-row"><span>Theme</span><div class="chip-row"><button class="chip" data-theme-set="dark" type="button">Dark</button><button class="chip" data-theme-set="light" type="button">Light</button></div></div>
             <div class="tool-row"><span>Accent</span><div class="chip-row"><button class="chip" data-accent-set="emerald" type="button">Emerald</button><button class="chip" data-accent-set="indigo" type="button">Indigo</button><button class="chip" data-accent-set="amber" type="button">Amber</button><button class="chip" data-accent-set="rose" type="button">Rose</button><button class="chip" data-accent-set="cyan" type="button">Cyan</button></div></div>
             <div class="tool-row"><span>Background</span><div class="chip-row"><button class="chip" data-bg-set="plain" type="button">Plain</button><button class="chip" data-bg-set="grid" type="button">Grid</button><button class="chip" data-bg-set="dots" type="button">Dots</button><button class="chip" data-bg-set="glow" type="button">Glow</button></div></div>
@@ -211,15 +209,9 @@
           <summary class="sec-head clickable"><b>Historical Backtest</b><small>Real Yahoo candles</small></summary>
           <div>
             <div class="bt-form">
-              <select id="btStrategy" aria-label="Strategy"></select>
-              <select id="btSymbol" aria-label="Asset"></select>
-              <select id="btPeriod" aria-label="Period">
-                <option value="5d">5 days</option>
-                <option value="30d" selected>30 days</option>
-                <option value="60d">60 days</option>
-                <option value="90d">90 days</option>
-                <option value="1y">1 year</option>
-              </select>
+              <span class="sel-wrap"><select id="btStrategy" aria-label="Strategy"></select></span>
+              <span class="sel-wrap"><select id="btSymbol" aria-label="Asset"></select></span>
+              <span class="sel-wrap"><select id="btPeriod" aria-label="Period"></select></span>
               <div style="display:flex;gap:6px">
                 <button id="btRunBtn" class="btn primary" type="button" style="flex:1">Run</button>
                 <button id="btClearBtn" class="btn" type="button" hidden>Clear</button>
@@ -246,7 +238,7 @@
         </details>
 
         <details class="pane-section boxed">
-          <summary class="sec-head clickable"><b>Strategies & 25-Asset Universe</b><small id="toolsStratCount">4 strategies</small></summary>
+          <summary class="sec-head clickable"><b>Strategies & Universe</b><small id="toolsStratCount">4 strategies</small></summary>
           <div id="toolsContract" class="ledger-list"></div>
         </details>
       </section>
@@ -275,6 +267,6 @@
     </aside>
   </div>
 
-  <script src="/app.js?v=3.6.0.20261128.3" defer></script>
+  <script src="/app.js?v=3.6.0.20261129.2" defer></script>
 </body>
 </html>

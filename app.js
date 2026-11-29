@@ -4,12 +4,14 @@ const $ = (id) => document.getElementById(id);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 const ACCT_LABELS = { macro: "Macro", nifty: "Nifty", nifty_5m: "Nifty 5m", ny_session: "NY session", sweep_4h: "Sweep 4H" };
 const acctName = (k) => ACCT_LABELS[String(k || "").toLowerCase()] || String(k || "—");
+const SYM_LABELS = { "^NSEI": "NIFTY 50", "^NSEBANK": "BANK NIFTY" };
+const symName = (s) => SYM_LABELS[String(s || "").toUpperCase()] || String(s || "");
 const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const inr = (v) => { const n = Number(v); return Number.isFinite(n) ? `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"; };
 const px = (v) => { const n = Number(v); if (!Number.isFinite(n)) return "—"; const d = Math.abs(n) >= 100 ? 2 : Math.abs(n) >= 10 ? 3 : 4; return n.toLocaleString("en-IN", { maximumFractionDigits: d }); };
 const tsFmt = (v) => { if (!v) return "—"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "—" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(d); };
 const dayKey = (v) => { if (!v) return "unknown"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "unknown" : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); };
-const dayLabel = (k) => k === "unknown" ? "Unknown" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "2-digit", month: "short" }).format(new Date(`${k}T00:00:00`));
+const dayLabel = (k) => k === "unknown" ? "Unknown" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" }).format(new Date(`${k}T00:00:00`));
 
 const state = {
   page: "overview",
@@ -29,20 +31,23 @@ function applyPrefs() {
   root.dataset.theme = localStorage.getItem("v2-theme") || "dark";
   root.dataset.accent = localStorage.getItem("v2-accent") || "emerald";
   root.dataset.bg = localStorage.getItem("v2-bg") || "grid";
+  const defaultCorner = (root.dataset.style === "modern" || root.dataset.style === "purple") ? "rounded" : "square";
+  root.dataset.corners = localStorage.getItem("v2-corners") || defaultCorner;
   root.dataset.compact = localStorage.getItem("v2-compact") || "false";
   root.dataset.reduceMotion = localStorage.getItem("v2-motion") || "false";
   $$("[data-style-set]").forEach((b) => b.classList.toggle("active", b.dataset.styleSet === root.dataset.style));
   $$("[data-theme-set]").forEach((b) => b.classList.toggle("active", b.dataset.themeSet === root.dataset.theme));
   $$("[data-accent-set]").forEach((b) => b.classList.toggle("active", b.dataset.accentSet === root.dataset.accent));
   $$("[data-bg-set]").forEach((b) => b.classList.toggle("active", b.dataset.bgSet === root.dataset.bg));
+  $$("[data-corners]").forEach((b) => b.classList.toggle("active", b.dataset.corners === root.dataset.corners));
   $("compactBtn")?.classList.toggle("active", root.dataset.compact === "true");
   $("motionBtn")?.classList.toggle("active", root.dataset.reduceMotion === "true");
-  const quickLabels = { terminal: "TERM", neo: "NEO", modern: "MOD" };
+  const quickLabels = { terminal: "TERM", neo: "NEO", modern: "MOD", purple: "PURP" };
   $("styleQuickBtn").textContent = quickLabels[root.dataset.style] || "TERM";
   const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : "";
-  const styleNames = { terminal: "Terminal", neo: "Neo Brutalism", modern: "Modern" };
+  const styleNames = { terminal: "Terminal", neo: "Neo Brutalism", modern: "Modern", purple: "Apple Purple" };
   if ($("appearSummary")) {
-    $("appearSummary").textContent = `${styleNames[root.dataset.style] || "Terminal"} · ${cap(root.dataset.theme)} · ${cap(root.dataset.accent)} · ${cap(root.dataset.bg)}`;
+    $("appearSummary").textContent = `${styleNames[root.dataset.style] || "Terminal"} · ${cap(root.dataset.theme)} · ${cap(root.dataset.accent)} · ${cap(root.dataset.bg)} · ${cap(root.dataset.corners)}`;
   }
 }
 
@@ -59,13 +64,29 @@ function setPage(p) {
 function equitySvg(points) {
   if (!points || points.length < 2) return `<div class="empty-box">Not enough points</div>`;
   const vals = points.map((p) => Number(p.equity) || 0);
-  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
-  const w = 600, h = 110, pad = 6;
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1, mid = (min + max) / 2;
+  const w = 600, h = 114, pad = 7;
   const coords = vals.map((v, i) => [pad + (i / (vals.length - 1)) * (w - pad * 2), h - pad - ((v - min) / span) * (h - pad * 2)]);
   const line = coords.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const area = `${line} L${coords[coords.length - 1][0].toFixed(1)},${h} L${coords[0][0].toFixed(1)},${h} Z`;
   const color = vals[vals.length - 1] >= vals[0] ? "var(--pos)" : "var(--neg)";
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${area}" fill="${color}" fill-opacity="0.10"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2"/></svg>`;
+  const dots = coords.length <= 45 ? coords.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.3" fill="${color}"><title>${inr(vals[i])}</title></circle>`).join("") : "";
+  const startLbl = points[0]?.timestamp ? dayLabel(dayKey(points[0].timestamp)) : "Start";
+  const midPt = points[Math.floor(points.length / 2)];
+  const midLbl = midPt?.timestamp ? dayLabel(dayKey(midPt.timestamp)) : "";
+  const endLbl = points[points.length - 1]?.timestamp ? dayLabel(dayKey(points[points.length - 1].timestamp)) : "Latest";
+  return `<div class="chart-svg-wrap">
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <line x1="0" y1="${pad}" x2="${w}" y2="${pad}" stroke="var(--line)" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="${(h / 2).toFixed(1)}" x2="${w}" y2="${(h / 2).toFixed(1)}" stroke="var(--line)" stroke-dasharray="4 4" stroke-width="1"/>
+      <line x1="0" y1="${h - pad}" x2="${w}" y2="${h - pad}" stroke="var(--line)" stroke-dasharray="3 3" stroke-width="1"/>
+      <path d="${area}" fill="${color}" fill-opacity="0.10"/>
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="2"/>
+      ${dots}
+    </svg>
+    <div class="chart-y"><span>${inr(max)}</span><span>${inr(mid)}</span><span>${inr(min)}</span></div>
+  </div>
+  <div class="chart-x"><span>${esc(startLbl)}</span><span>${esc(midLbl)}</span><span>${esc(endLbl)}</span></div>`;
 }
 
 function tradeRowHtml(t, idx) {
@@ -86,7 +107,7 @@ function tradeRowHtml(t, idx) {
     </div>
     <div class="row-bot row-meta">
       <span>Entry ${px(plan.entry ?? t.entry)}${isClosed ? ` → ${px(t.exit_price)}` : ""}</span>
-      <span class="mono ${rightCls}">${isClosed ? "P/L " : "Risk "}${rightVal}</span>
+      <span class="pnl-prominent ${rightCls}">${isClosed ? "" : "Risk "}${rightVal}</span>
     </div>
     <div class="inline-detail" hidden></div>
   </article>`;
@@ -96,12 +117,13 @@ function signalRowHtml(s) {
   const dir = String(s.signal || s.direction || "NO_SIGNAL").toUpperCase();
   return `<article class="ledger-row">
     <div class="row-top">
-      <span class="row-title">${esc(s.symbol)} <small class="row-meta">${esc(s.strategy || "")} · ${esc(s.timeframe || "")}</small></span>
+      <span class="row-title"><b>${esc(symName(s.symbol))}</b><small class="row-meta">${esc(s.strategy || "")} · ${esc(s.timeframe || "")}</small></span>
       <span class="badge ${dir === "BUY" ? "buy" : "sell"}">${esc(dir)}</span>
     </div>
-    <div class="row-bot row-meta">
-      <span>E ${px(s.entry)} · SL ${px(s.stop_loss)} · TP ${px(s.take_profit)}</span>
-      <span>${esc(s.pipeline_status || s.freshness || tsFmt(s.timestamp))}</span>
+    <div class="kv-strip" style="margin-top:3px">
+      <span><small>Entry</small><b>${px(s.entry)}</b></span>
+      <span><small>SL</small><b class="neg">${px(s.stop_loss)}</b></span>
+      <span><small>TP</small><b class="pos">${px(s.take_profit)}</b></span>
     </div>
   </article>`;
 }
@@ -121,6 +143,10 @@ function renderOverview() {
 
   $("ovEquity").textContent = inr(eq);
   if ($("bannerEquity")) $("bannerEquity").textContent = inr(eq);
+  if ($("bannerPnl")) {
+    $("bannerPnl").textContent = `Net ${pnl >= 0 ? "+" : ""}${inr(pnl)}`;
+    $("bannerPnl").className = `mono banner-pnl ${pnl >= 0 ? "pos" : "neg"}`;
+  }
   $("ovPnl").textContent = inr(pnl);
   $("ovPnl").className = pnl >= 0 ? "pos" : "neg";
   $("ovOpen").textContent = String(open.length);
@@ -142,9 +168,10 @@ function renderOverview() {
     </button>`;
   }).join("");
 
-  const pts = [{ equity: start }];
-  closed.slice().sort((a, b) => String(a.closed_at || "").localeCompare(String(b.closed_at || ""))).forEach((t) => pts.push({ equity: pts[pts.length - 1].equity + Number(t.pnl || 0) }));
-  if (pts.length === 1) pts.push({ equity: eq });
+  const sortedClosed = closed.slice().sort((a, b) => String(a.closed_at || "").localeCompare(String(b.closed_at || "")));
+  const pts = [{ equity: start, timestamp: sortedClosed[0]?.opened_at || sortedClosed[0]?.closed_at || "" }];
+  sortedClosed.forEach((t) => pts.push({ equity: pts[pts.length - 1].equity + Number(t.pnl || 0), timestamp: t.closed_at || t.opened_at || "" }));
+  if (pts.length === 1) pts.push({ equity: eq, timestamp: new Date().toISOString() });
   $("ovEqVal").textContent = inr(eq);
   $("ovEqSub").textContent = `${closed.length} closed`;
   $("ovEqChart").innerHTML = equitySvg(pts);
@@ -181,7 +208,7 @@ function renderHistory() {
 
   $("histSummary").textContent = `${open.length} open · ${closed.length} closed · ${scans.length} scans`;
   $("histClosed").textContent = String(closed.length);
-  $("histDailyLbl").textContent = lastDay ? `${dayLabel(lastDay)} P/L` : "DAY P/L";
+  $("histDailyLbl").textContent = lastDay ? `P/L (${dayLabel(lastDay)})` : "DAY P/L";
   $("histDailyPnl").textContent = lastDay ? inr(dayPnl) : "—";
   $("histDailyPnl").className = lastDay ? (dayPnl >= 0 ? "pos" : "neg") : "";
   $("histWinRate").textContent = closed.length ? `${Math.round((wins / closed.length) * 100)}%` : "—";
@@ -200,10 +227,16 @@ function renderHistory() {
       <div class="date-acc-body">${rows.map((x) => tradeRowHtml(x.t, x.i)).join("")}</div>
     </details>`).join("") : `<div class="empty-box">No completed trades</div>`;
 
-  $("histPanelScans").innerHTML = scans.length ? `<div class="pane-section">${scans.slice(0, 30).map((s) => {
+  $("histPanelScans").innerHTML = scans.length ? scans.slice(0, 30).map((s) => {
     const p = s.payload || {};
-    return `<article class="ledger-row"><div class="row-top"><span class="row-title">${esc(s.strategy_id)}</span><span class="badge closed">${esc(s.status || "OK")}</span></div><div class="row-bot row-meta"><span>${tsFmt(s.finished_at || s.started_at)}</span><span>${p.checked || 0} chk · ${p.directional || 0} dir · ${p.sent || 0} sent</span></div></article>`;
-  }).join("")}</div>` : `<div class="empty-box">No scan history</div>`;
+    const st = String(s.status || "OK").toUpperCase();
+    const ok = st === "OK" || st === "COMPLETE" || st === "SUCCESS";
+    const err = s.error || p.error || (Array.isArray(p.errors) && p.errors.length ? p.errors.join("; ") : "");
+    return `<details class="date-acc">
+      <summary><span><b>${esc(s.strategy_id)}</b> · ${tsFmt(s.finished_at || s.started_at)}</span><span class="badge ${ok ? "buy" : "sell"}">${ok ? "SUCCESS" : "FAILED"}</span></summary>
+      <div class="date-acc-body row-meta">Checked: ${p.checked || 0} · Directional: ${p.directional || 0} · Sent: ${p.sent || 0}${err ? ` · Error: ${esc(err)}` : ""}</div>
+    </details>`;
+  }).join("") : `<div class="empty-box">No scan history</div>`;
 }
 
 async function loadCalendar() {
@@ -220,9 +253,10 @@ async function loadCalendar() {
     $("calList").innerHTML = items.length ? items.map((ev) => {
       const imp = String(ev.impact || "low").toLowerCase();
       const impCls = imp.includes("high") ? "high" : imp.includes("med") ? "medium" : "low";
+      const hasVals = [ev.actual, ev.forecast, ev.previous].some((v) => v && String(v).trim() && String(v).trim() !== "—");
       return `<details class="date-acc cal-card impact-${impCls}">
         <summary><span><b class="mono">${esc(ev.time || "All day")}</b> · <b class="cal-cur">${esc(ev.currency || "")}</b> · ${esc(ev.title)}</span><span class="badge ${impCls}">${esc(ev.impact || "Low")}</span></summary>
-        <div class="date-acc-body row-meta">Actual: ${esc(ev.actual || "—")} · Forecast: ${esc(ev.forecast || "—")} · Prev: ${esc(ev.previous || "—")}</div>
+        <div class="date-acc-body row-meta">${hasVals ? `Actual: ${esc(ev.actual || "—")} · Forecast: ${esc(ev.forecast || "—")} · Prev: ${esc(ev.previous || "—")}` : "No actual/forecast details available from feed."}</div>
       </details>`;
     }).join("") : `<div class="empty-box">${esc(c.message || "No events for selected date/filter.")}</div>`;
   } catch (e) { $("calStatusText").textContent = e.message; }
@@ -241,13 +275,9 @@ async function loadTools() {
     $("btSymbol").innerHTML = list.map((a) => `<option value="${esc(a.key || a.ticker)}">${esc(a.label)}</option>`).join("");
   };
   const setBacktestPeriods = () => {
-    const choices = {
-      adaptive_trend: [["2y", "2 years (required history)"]],
-      engulfing_66_sma: [["60d", "60 days (strategy history)"]],
-      engulfing_66_sma_5m: [["5d", "5 days"], ["1mo", "1 month"], ["30d", "30 days"], ["60d", "60 days (maximum)"]]
-    };
-    const defaults = [["5d", "5 days"], ["30d", "30 days"], ["60d", "60 days"], ["90d", "90 days"], ["1y", "1 year"]];
-    const options = choices[$("btStrategy").value] || defaults;
+    const fiveMin = [["5d", "5 days"], ["30d", "30 days"], ["60d", "60 days"]];
+    const standard = [["30d", "30 days"], ["3mo", "3 months"], ["6mo", "6 months"], ["1y", "1 year"], ["2y", "2 years"]];
+    const options = $("btStrategy").value === "engulfing_66_sma_5m" ? fiveMin : standard;
     const previous = $("btPeriod").value;
     $("btPeriod").innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
     $("btPeriod").value = options.some(([value]) => value === previous) ? previous : options[0][0];
@@ -259,13 +289,20 @@ async function loadTools() {
   const accts = d.accounts?.data || [];
   $("toolsAcctCount").textContent = `${accts.length} books`;
   $("toolsAccounts").innerHTML = accts.map((a) => `
-    <div class="ledger-row"><div class="row-top"><span class="row-title">${esc(acctName(a.name))}</span><span class="mono">${inr(a.balance)}</span></div>
-    <div class="row-bot row-meta"><span>Start ${inr(a.starting_balance)} · Risk ${inr(a.risk_per_trade || 2000)}</span><span>${a.trades_today || 0}/${a.daily_trade_limit || 0} trades</span></div></div>`).join("");
+    <div class="acct-line" style="cursor:default">
+      <b>${esc(acctName(a.name))}</b>
+      <span>${inr(a.balance)}</span>
+      <span class="row-meta">Risk ${inr(a.risk_per_trade || 2000)}</span>
+      <span class="row-meta">${a.trades_today || 0}/${a.daily_trade_limit || 0} today</span>
+    </div>`).join("");
 
   $("toolsStratCount").textContent = `${strats.length} strategies · ${(d.universe?.count || 25)} assets`;
-  $("toolsContract").innerHTML = strats.map((s) => `
-    <div class="ledger-row"><div class="row-top"><span class="row-title">${esc(s.name)} <small class="row-meta">v${esc(s.version)}</small></span><span class="badge closed">${esc((s.timeframes || []).join(","))}</span></div>
-    <div class="row-bot row-meta"><span>Assets: ${esc((s.assets || []).join(", "))}</span><span>Books: ${esc([...new Set(Object.values(s.routes || {}).flat().map(acctName))].join(", ") || acctName(s.account))}</span></div></div>`).join("");
+  $("toolsContract").innerHTML = strats.map((s) => {
+    const assets = s.assets || [];
+    const assetSummary = assets.length >= 20 ? `All ${assets.length} universe assets (NSE + Global)` : assets.map(symName).join(", ");
+    return `<div class="ledger-row"><div class="row-top"><span class="row-title"><b>${esc(s.name)}</b><small class="row-meta">v${esc(s.version)}</small></span><span class="badge closed strat-tf">${esc((s.timeframes || []).join(","))}</span></div>
+    <div class="row-bot two-col row-meta"><span>${esc(assetSummary)}</span><span>Books: ${esc([...new Set(Object.values(s.routes || {}).flat().map(acctName))].join(", ") || acctName(s.account))}</span></div></div>`;
+  }).join("");
 
   try {
     const [sr, nr] = await Promise.all([fetch("/api/settings"), fetch("/api/notifications")]);
@@ -274,7 +311,7 @@ async function loadTools() {
     $("toolsSessionTag").textContent = `NY ${sess.start_hour ?? 8}:00–${sess.end_hour ?? 17}:00 (${sess.active_now ? "OPEN" : "CLOSED"})`;
     $("toolsRouting").innerHTML = (sj.settings?.rules || []).map((r) => `
       <div class="ledger-row"><div class="row-top"><span class="row-title">${esc(acctName(r.account))}</span><span class="row-meta">${r.in_ny_session === true ? "NY Session" : r.in_ny_session === false ? "Outside NY" : "Anytime"}</span></div>
-      <div class="row-bot row-meta"><span>${r.strategies ? r.strategies.join(", ") : "All strategies"}</span><span>${r.asset_groups ? r.asset_groups.join(", ") : "All groups"}</span></div></div>`).join("");
+      <div class="row-bot two-col row-meta"><span>${r.strategies ? r.strategies.join(", ") : "All strategies"}</span><span>${r.asset_groups ? r.asset_groups.join(", ") : "All groups"}</span></div></div>`).join("");
 
     const chs = nj.channels || [];
     $("toolsNotifyTag").textContent = `${chs.filter((c) => c.enabled).length}/${chs.length} enabled`;
@@ -293,26 +330,28 @@ async function runBacktest() {
     const r = await fetch(`/api/backtest?${qs}`, { cache: "no-store" });
     const res = await r.json();
     if (!res.ok) throw new Error(res.error || "Backtest failed");
-    const requestedNote = res.requested_period && res.requested_period !== res.period ? ` · requested ${res.requested_period}, actual ${res.period}` : "";
-    const dataRange = res.data_start && res.data_end ? ` · ${tsFmt(res.data_start)} → ${tsFmt(res.data_end)}` : "";
-    $("btStatus").textContent = `${res.strategy} · ${res.symbol} · ${res.period} · ${res.candle_count} candles${requestedNote}${dataRange}`;
+    const dataRange = res.data_start && res.data_end ? `${dayLabel(dayKey(res.data_start))} → ${dayLabel(dayKey(res.data_end))}` : "";
+    const shownPer = res.requested_period || res.period;
+    $("btStatus").textContent = `${res.strategy} · ${res.symbol} · ${shownPer} (${res.candle_count} bars)${dataRange ? ` · ${dataRange}` : ""}`;
     const m = res.metrics || {};
     const sigs = Array.isArray(res.signals) ? res.signals : [];
     const trades = Array.isArray(res.trades) ? res.trades : [];
+    const eqCurve = Array.isArray(res.equity_curve) ? res.equity_curve : [];
+    const startFund = eqCurve.length ? Number(eqCurve[0].equity || 0) : 0;
+    const endFund = eqCurve.length ? Number(eqCurve[eqCurve.length - 1].equity || 0) : startFund;
+    const netFund = endFund - startFund;
     const totalDir = (res.buy_signals ?? 0) + (res.sell_signals ?? 0) || sigs.length;
     const sigRows = sigs.length ? sigs.slice().reverse().map((s) => {
       const dir = String(s.direction || s.signal || "").toUpperCase();
       return `<article class="ledger-row bt-item">
         <div class="row-top">
           <span class="row-title"><span class="badge ${dir === "BUY" ? "buy" : "sell"}">${esc(dir)}</span><span class="mono">${tsFmt(s.timestamp)}</span></span>
-          <span class="badge closed">${esc(s.timeframe || "")}</span>
+          <span class="mono"><b style="color:var(--accent)">E ${px(s.entry)}</b></span>
         </div>
-        <div class="bt-levels">
-          <span><small>ENTRY</small><b>${px(s.entry)}</b></span>
-          <span><small>SL</small><b class="neg">${px(s.stop_loss)}</b></span>
-          <span><small>TP</small><b class="pos">${px(s.take_profit)}</b></span>
+        <div class="bt-inline-meta">
+          <span>SL <b class="neg">${px(s.stop_loss)}</b></span>
+          <span>TP <b class="pos">${px(s.take_profit)}</b></span>
         </div>
-        ${s.reason ? `<div class="row-reason">${esc(s.reason)}</div>` : ""}
       </article>`;
     }).join("") : `<div class="empty-box">No signals generated in this period</div>`;
     const tradeRows = trades.length ? trades.slice().reverse().map((tr) => {
@@ -321,27 +360,31 @@ async function runBacktest() {
       return `<article class="ledger-row bt-item">
         <div class="row-top">
           <span class="row-title"><span class="badge ${dir === "BUY" ? "buy" : "sell"}">${esc(dir)}</span><span class="mono">${tsFmt(tr.timestamp)}</span></span>
-          <span class="mono ${pnl >= 0 ? "pos" : "neg"}"><b>${inr(pnl)}</b></span>
+          <span class="pnl-prominent ${pnl >= 0 ? "pos" : "neg"}">${inr(pnl)}</span>
         </div>
-        <div class="bt-levels">
-          <span><small>ENTRY</small><b>${px(tr.entry)}</b></span>
-          <span><small>EXIT</small><b>${px(tr.exit)}</b></span>
-          <span><small>HELD</small><b>${tr.bars_held || 0} bars</b></span>
+        <div class="bt-inline-meta">
+          <span>${px(tr.entry)} → ${px(tr.exit)}</span>
+          <span>${tr.bars_held || 0} bars${tr.exit_reason ? ` · ${esc(tr.exit_reason)}` : ""}</span>
         </div>
       </article>`;
     }).join("") : `<div class="empty-box">No trades taken in this period</div>`;
     $("btResults").innerHTML = `
-      <div class="kpi-bar" style="margin:8px 0 6px">
+      <div class="kpi-bar six inline" style="margin:8px 0 6px">
+        <div class="kpi-item"><small>START</small><strong>${inr(startFund)}</strong></div>
+        <div class="kpi-item"><small>END</small><strong class="${netFund >= 0 ? "pos" : "neg"}">${inr(endFund)}</strong></div>
         <div class="kpi-item"><small>RETURN</small><strong class="${m.return_pct >= 0 ? "pos" : "neg"}">${Number(m.return_pct || 0).toFixed(2)}%</strong></div>
         <div class="kpi-item"><small>TRADES</small><strong>${res.trades_taken || trades.length}</strong></div>
         <div class="kpi-item"><small>WIN RATE</small><strong>${Number(m.win_rate_pct || 0).toFixed(1)}%</strong></div>
         <div class="kpi-item"><small>RATING</small><strong>${esc(m.rating_label || "—")}</strong></div>
       </div>
-      <div class="muted-note" style="margin-bottom:6px">Signals: ${totalDir} (${res.buy_signals || 0} buy · ${res.sell_signals || 0} sell) · Max DD ${Number(m.max_drawdown_pct || 0).toFixed(2)}% · Sharpe ${Number(m.sharpe || 0).toFixed(2)}</div>
-      <div class="chart-box">${equitySvg(res.equity_curve || [])}</div>
+      <div class="bt-fund-strip">
+        <span>${esc(res.data_interval || "")} · ${totalDir} signals (${res.buy_signals || 0}B / ${res.sell_signals || 0}S)</span>
+        <span>Max DD <b class="neg">${Number(m.max_drawdown_pct || 0).toFixed(2)}%</b> · Sharpe <b>${Number(m.sharpe || 0).toFixed(2)}</b></span>
+      </div>
+      <div class="chart-box">${equitySvg(eqCurve)}</div>
       <div class="bt-split">
         <div class="bt-box">
-          <div class="sec-head"><b>Signals Generated</b><small>${sigs.length} shown / ${totalDir} total</small></div>
+          <div class="sec-head"><b>Signals Generated</b><small>${sigs.length} shown / ${totalDir}</small></div>
           <div class="bt-scroll">${sigRows}</div>
         </div>
         <div class="bt-box">
@@ -376,13 +419,13 @@ function openTradeDrawer(idx, btn) {
   }
   const plan = t.plan || t;
   const isClosed = String(t.status || "").toUpperCase() === "CLOSED";
-  box.innerHTML = `<div class="kv-grid compact">
-    <div class="kv-box"><small>Account</small><b>${esc(acctName(t.account))}</b></div>
-    <div class="kv-box"><small>Qty</small><b>${Number(t.qty || 0).toFixed(4)}</b></div>
-    <div class="kv-box"><small>Stop Loss</small><b class="neg">${px(plan.stop_loss ?? t.sl)}</b></div>
-    <div class="kv-box"><small>Take Profit</small><b class="pos">${px(plan.take_profit ?? t.tp)}</b></div>
-    <div class="kv-box"><small>${isClosed ? "Exit" : "Risk"}</small><b>${isClosed ? px(t.exit_price) : inr(t.planned_risk)}</b></div>
-    <div class="kv-box"><small>${isClosed ? "Closed" : "Opened"}</small><b>${tsFmt(isClosed ? t.closed_at : t.opened_at)}</b></div>
+  box.innerHTML = `<div class="kv-strip">
+    <span><small>Acct</small><b>${esc(acctName(t.account))}</b></span>
+    <span><small>Qty</small><b>${Number(t.qty || 0).toFixed(2)}</b></span>
+    <span><small>SL</small><b class="neg">${px(plan.stop_loss ?? t.sl)}</b></span>
+    <span><small>TP</small><b class="pos">${px(plan.take_profit ?? t.tp)}</b></span>
+    <span><small>${isClosed ? "Exit" : "Risk"}</small><b>${isClosed ? px(t.exit_price) : inr(t.planned_risk)}</b></span>
+    <span><small>${isClosed ? "Closed" : "Open"}</small><b>${tsFmt(isClosed ? t.closed_at : t.opened_at)}</b></span>
   </div>`;
   box.hidden = false;
   btn.textContent = "Hide";
@@ -469,10 +512,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (ac) { localStorage.setItem("v2-accent", ac.dataset.accentSet); applyPrefs(); return; }
     const bg = e.target.closest("[data-bg-set]");
     if (bg) { localStorage.setItem("v2-bg", bg.dataset.bgSet); applyPrefs(); return; }
+    const nc = e.target.closest("[data-corners]");
+    if (nc) { localStorage.setItem("v2-corners", nc.dataset.corners); applyPrefs(); return; }
   });
 
   $("styleQuickBtn").onclick = () => {
-    const order = ["terminal", "neo", "modern"];
+    const order = ["terminal", "neo", "modern", "purple"];
     const next = order[(order.indexOf(document.documentElement.dataset.style) + 1) % order.length];
     localStorage.setItem("v2-style", next);
     applyPrefs();
