@@ -97,7 +97,7 @@ def ensure_runtime():
         candle_cache_dir=os.getenv("BOT_CANDLE_CACHE_DIR") or "/tmp/multibot_candles"
         SERVICE=StrategyService(
             registry=REGISTRY,
-            provider=YahooProvider(database=DB,persist_cache=False,csv_dir=candle_csv_dir,local_cache_dir=candle_cache_dir),
+            provider=YahooProvider(database=DB,persist_cache=True,csv_dir=candle_csv_dir,local_cache_dir=candle_cache_dir),
             database=DB,accounts=ACCOUNTS,account_lock=ACCOUNT_LOCK,news_gate=NEWS_GATE,runtime_guard=_require_runtime_leader,
         )
     if TRADE_MONITOR is None: TRADE_MONITOR=TradeMonitor(database=DB,price_lookup=lambda symbol: SERVICE.current_price(symbol,priority=0),accounts=ACCOUNTS,account_lock=ACCOUNT_LOCK)
