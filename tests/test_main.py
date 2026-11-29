@@ -90,7 +90,7 @@ def test_static_html_is_never_cached():
     assert captured["status"] == "200 OK"
     assert captured["headers"]["Cache-Control"] == "no-store"
     html = body.decode("utf-8")
-    assert "v=3.6.0.20261128.3" in html
+    assert "v=3.6.0.20261129.2" in html
     assert body
 
 

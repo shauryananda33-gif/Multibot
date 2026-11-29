@@ -142,11 +142,6 @@ function renderOverview() {
   const pnl = closed.reduce((a, x) => a + Number(x.pnl || 0), 0);
 
   $("ovEquity").textContent = inr(eq);
-  if ($("bannerEquity")) $("bannerEquity").textContent = inr(eq);
-  if ($("bannerPnl")) {
-    $("bannerPnl").textContent = `Net ${pnl >= 0 ? "+" : ""}${inr(pnl)}`;
-    $("bannerPnl").className = `mono banner-pnl ${pnl >= 0 ? "pos" : "neg"}`;
-  }
   $("ovPnl").textContent = inr(pnl);
   $("ovPnl").className = pnl >= 0 ? "pos" : "neg";
   $("ovOpen").textContent = String(open.length);
