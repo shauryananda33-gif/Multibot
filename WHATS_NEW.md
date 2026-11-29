@@ -8,3 +8,4 @@ Generated from release_notes.py.
 - ₿ Bitcoin added to Engulf 66 SMA 5min: BTC-USD joins NIFTY 50 and BANK NIFTY for completed 5m signals and paper trades; it routes to Macro outside the New York session and NY Session during it, while NSE indices remain on nifty_5m.
 - 🔇 Per-sweep scan noise is gone: Scan complete Telegram alerts stay opt-in per channel, while reminders and trade-close notifications remain active.
 - ⚡ Render & Supabase bandwidth cuts: 180s snapshot cache with stable ETags (304), gzip compression (>=512B), 150-signal history cap, and redacted Telegram channel secrets.
+- 🛡️ 5m Bitcoin scan resilience: live 5m scans fetch a bounded 5-day window and Yahoo candles are persisted in the shared cache for stale-data fallback during provider throttling.

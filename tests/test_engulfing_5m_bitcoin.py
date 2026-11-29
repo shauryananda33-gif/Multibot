@@ -22,3 +22,11 @@ def test_5m_bitcoin_routes_to_ny_session_paper_account_during_ny_session():
     asset = LIVE_ASSET_MAP["BTC-USD"]
     at = datetime(2026, 11, 28, 22, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
     assert resolve_account("engulfing_66_sma_5m", asset, at, "nifty_5m") == "ny_session"
+
+
+def test_5m_live_scan_uses_five_day_fetch_window_but_keeps_explicit_backtests():
+    from strategy_service import StrategyService
+
+    assert StrategyService._live_fetch_period("engulfing_66_sma_5m", "30d") == "5d"
+    assert StrategyService._live_fetch_period("engulfing_66_sma_5m", "60d") == "60d"
+    assert StrategyService._live_fetch_period("sweep_v2", "30d") == "30d"

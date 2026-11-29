@@ -26,6 +26,13 @@ class DispatchResult:
     sent:bool; reason:str; account:str; trade_id:str|None=None; signal_id:str|None=None
 
 class StrategyService:
+    @staticmethod
+    def _live_fetch_period(strategy_id, period):
+        """Keep recurring 5m live scans small; backtests retain their requested history."""
+        if strategy_id == "engulfing_66_sma_5m" and str(period or "").strip().lower() == "30d":
+            return "5d"
+        return period
+
     def __init__(self,*,registry,provider=None,database=None,accounts=None,account_lock=None,telegram_config=None,notifier=None,news_gate=None,runtime_guard=None):
         self.registry=registry; self.engine=StrategyEngine(provider); self.database=database or DatabaseManager(); self.runtime_guard=runtime_guard
         self.gate=SignalGate(); self.news_gate=news_gate; self.telegram_config=telegram_config; self.notifier=notifier or NotificationService(self.database,telegram_config)
@@ -48,6 +55,7 @@ class StrategyService:
         strategy=self.registry.get(strategy_id); current=self._now(now)
         if symbol not in strategy.manifest.assets and strategy_id not in EXTRA_ASSET_STRATEGIES.get(symbol, ()): raise ValueError(f"{strategy_id} does not support {symbol}")
         asset=LIVE_ASSET_MAP[symbol]
+        period=self._live_fetch_period(strategy_id, period)
         interval,fetch_period=strategy.data_request(symbol,period=period)
         # Filled by the provider as the frame is obtained: when validation
         # fails later, the failure record must say fresh-vs-cache and how old.
