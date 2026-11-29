@@ -47,7 +47,8 @@ class Engulfing66SMA5m(Engulfing66SMA):
                 "5-minute Yahoo backtests support 5d, 1mo, 30d, or 60d only; "
                 "Yahoo does not provide a reliable 1-year 5-minute history."
             )
-        return "5m", requested
+        warmup_map = {"5d": "30d", "1mo": "60d", "30d": "60d", "60d": "60d"}
+        return "5m", warmup_map[requested]
 
 
 def create_strategy() -> Engulfing66SMA5m:

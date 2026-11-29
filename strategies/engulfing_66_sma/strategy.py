@@ -63,12 +63,18 @@ class Engulfing66SMA(Strategy):
         return merged
 
     def data_request(self, symbol: str, *, period: str = "30d") -> tuple[str, str]:
-        # Keep the extra warm-up window for very short requests, but never
-        # silently truncate a multi-month/year backtest to 60 days.
+        # Fetch a larger history window than the requested backtest period so
+        # the 66-SMA and ATR have a warm-up buffer before backtest_start.
         requested = str(period or "30d").strip().lower()
-        if requested in {"1d", "2d", "5d", "7d", "1w", "1wk"}:
-            return "1h", "60d"
-        return "1h", requested
+        warmup_map = {
+            "1d": "60d", "2d": "60d", "5d": "60d", "7d": "60d", "1w": "60d", "1wk": "60d",
+            "30d": "60d", "1mo": "60d",
+            "3mo": "6mo",
+            "6mo": "1y",
+            "1y": "2y",
+            "2y": "2y",
+        }
+        return "1h", warmup_map.get(requested, requested)
 
     @staticmethod
     def _wilder_rma(values: pd.Series, length: int) -> pd.Series:

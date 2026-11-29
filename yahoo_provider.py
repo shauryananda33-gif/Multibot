@@ -269,6 +269,20 @@ class YahooProvider:
         safe = re.sub(r'[\\/:*?"<>|]', "_", f"{symbol}__{interval}")
         return f"{safe}.csv"
 
+    @staticmethod
+    def _sanitize_ohlc(frame: pd.DataFrame) -> pd.DataFrame:
+        """Drop non-positive/NaN OHLC rows and clamp provider high/low rounding glitches."""
+        if frame.empty:
+            return frame
+        cleaned = frame[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+        valid = cleaned.notna().all(axis=1) & (cleaned > 0).all(axis=1)
+        cleaned = cleaned.loc[valid].copy()
+        if cleaned.empty:
+            return cleaned
+        cleaned["high"] = cleaned[["high", "open", "close"]].max(axis=1)
+        cleaned["low"] = cleaned[["low", "open", "close"]].min(axis=1)
+        return cleaned
+
     def _read_csv_file(self, path: Path) -> Optional[tuple[pd.DataFrame, float]]:
         if not path.is_file():
             return None
@@ -287,7 +301,7 @@ class YahooProvider:
             frame = frame[required].apply(pd.to_numeric, errors="coerce")
             frame.index = timestamps.tz_convert(IST_TIMEZONE)
             frame = frame.dropna(subset=required)
-            frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+            frame = self._sanitize_ohlc(frame[~frame.index.duplicated(keep="last")].sort_index())
             if frame.empty:
                 return None
             age = max(0.0, time.time() - path.stat().st_mtime)
@@ -666,7 +680,9 @@ class YahooProvider:
             )
 
         frame.index = frame.index.tz_convert(IST_TIMEZONE)
-        frame = frame.sort_index()
+        frame = self._sanitize_ohlc(frame.sort_index())
+        if frame.empty:
+            raise YahooDataError(f"Yahoo returned no valid OHLC candles for {symbol}")
 
         if interval == "1h" and validate_hourly:
             validate_hourly_observations(frame)

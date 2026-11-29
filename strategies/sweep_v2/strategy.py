@@ -1,5 +1,6 @@
 """Sweep 4H strategy: canonical classification, no lifecycle ownership."""
 from __future__ import annotations
+from bisect import bisect_right
 import pandas as pd
 from config import LIVE_ASSET_MAP,LIVE_SYMBOLS
 from strategies.base import Signal,Strategy,StrategyManifest
@@ -34,5 +35,42 @@ class SweepV2Strategy(Strategy):
             direction,reason,stop_loss,take_profit="NEUTRAL","NEUTRAL",None,None
         diagnostics["classification"]=direction
         return Signal(self.manifest.name,self.manifest.version,symbol,direction,timestamp,timeframe,reason,entry,stop_loss,take_profit,diagnostics)
+
+    def backtest_signals(self, symbol, candles):
+        """Build all completed sweep bars once in O(N) instead of O(N^2) per-bar slicing."""
+        if candles is None or candles.empty:
+            return []
+        f = candles.copy().sort_index()
+        asset = LIVE_ASSET_MAP[symbol]
+        span_days = max(7, int((f.index[-1] - f.index[0]).total_seconds() // 86400) + 2)
+        bars, _, _ = build_closed_candles(
+            f, symbol, now=f.index[-1] + pd.Timedelta(days=1), lookback_days=span_days,
+        )
+        timeframe = asset.sweep_timeframe
+        if bars.empty:
+            return [
+                Signal(self.manifest.name, self.manifest.version, symbol, "NO_SIGNAL",
+                       ts, timeframe, "INSUFFICIENT_CANDLES", metadata={"candle_count": 0})
+                for ts in f.index
+            ]
+        bar_ends = [
+            start + (pd.Timedelta(hours=4 if start.hour == 9 else 2) if asset.asset_type == "equity"
+                     else pd.Timedelta(hours=1 if timeframe == "1H" else 4))
+            for start in bars.index
+        ]
+        pair_signals = [None]
+        for k in range(1, len(bars)):
+            pair_signals.append(self.generate_signal(symbol, bars.iloc[k - 1:k + 1], now=bar_ends[k]))
+        result = []
+        for ts in f.index:
+            n_closed = bisect_right(bar_ends, ts)
+            if n_closed < 2:
+                result.append(Signal(
+                    self.manifest.name, self.manifest.version, symbol, "NO_SIGNAL",
+                    ts, timeframe, "INSUFFICIENT_CANDLES", metadata={"candle_count": n_closed},
+                ))
+            else:
+                result.append(pair_signals[n_closed - 1])
+        return result
 
 def create_strategy(): return SweepV2Strategy()

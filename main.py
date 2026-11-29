@@ -313,7 +313,7 @@ def _backtest_payload(strategy,symbol,period):
             if fetch_start is not None and fx_start > fetch_start + pd.Timedelta(days=5):
                 raise ValueError("Historical USD/JPY conversion data does not cover the requested period")
             usd_jpy_close = fx_frame["close"].astype(float)
-        fx_rate_series = (USD_TO_INR / usd_jpy_close).reindex(frame.index, method="ffill")
+        fx_rate_series = (USD_TO_INR / usd_jpy_close).reindex(frame.index).ffill().bfill()
         fx_conversion_source = "HISTORICAL_USDJPY_TO_INR"
     result=backtest_strategy(
         st, symbol, frame, account=st.manifest.account,

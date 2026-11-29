@@ -227,13 +227,14 @@ function renderHistory() {
       <div class="date-acc-body">${rows.map((x) => tradeRowHtml(x.t, x.i)).join("")}</div>
     </details>`).join("") : `<div class="empty-box">No completed trades</div>`;
 
+  const stratName = (id) => (state.data?.strategies || []).find((x) => x.id === id)?.name || id;
   $("histPanelScans").innerHTML = scans.length ? scans.slice(0, 30).map((s) => {
     const p = s.payload || {};
     const st = String(s.status || "OK").toUpperCase();
     const ok = st === "OK" || st === "COMPLETE" || st === "SUCCESS";
     const err = s.error || p.error || (Array.isArray(p.errors) && p.errors.length ? p.errors.join("; ") : "");
     return `<details class="date-acc">
-      <summary><span><b>${esc(s.strategy_id)}</b> · ${tsFmt(s.finished_at || s.started_at)}</span><span class="badge ${ok ? "buy" : "sell"}">${ok ? "SUCCESS" : "FAILED"}</span></summary>
+      <summary><span><b>${esc(stratName(s.strategy_id))}</b> · ${tsFmt(s.finished_at || s.started_at)}</span><span class="badge ${ok ? "buy" : "sell"}">${ok ? "SUCCESS" : "FAILED"}</span></summary>
       <div class="date-acc-body row-meta">Checked: ${p.checked || 0} · Directional: ${p.directional || 0} · Sent: ${p.sent || 0}${err ? ` · Error: ${esc(err)}` : ""}</div>
     </details>`;
   }).join("") : `<div class="empty-box">No scan history</div>`;

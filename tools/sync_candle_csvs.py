@@ -13,8 +13,9 @@ from yahoo_provider import YahooProvider
 
 DEFAULT_SERIES: tuple[tuple[str, str], ...] = (
     ("1d", "2y"),
-    ("1h", "60d"),
+    ("1h", "2y"),
     ("30m", "60d"),
+    ("5m", "60d"),
 )
 
 
