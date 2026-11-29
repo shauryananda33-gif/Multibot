@@ -262,8 +262,13 @@ def _backtest_payload(strategy,symbol,period):
     ensure_runtime(); key=strategy.strip().lower(); st=REGISTRY.get(key); symbol=symbol.strip().upper()
     if symbol not in st.manifest.assets and key not in EXTRA_ASSET_STRATEGIES.get(symbol, ()): raise ValueError(f"{key} does not support {symbol}")
     interval,data_period=st.data_request(symbol,period=period)
+    warmup_periods={
+        "1h":{"30d":"60d","1mo":"60d","3mo":"6mo","6mo":"1y","1y":"2y"},
+        "5m":{"5d":"30d","1mo":"60d","30d":"60d"},
+    }
+    fetch_period=warmup_periods.get(interval,{}).get(data_period,period)
     provenance={}
-    frame=SERVICE.engine.fetch(st,symbol,period=period,provenance=provenance)
+    frame=SERVICE.engine.fetch(st,symbol,period=fetch_period,provenance=provenance)
     if frame is None or frame.empty:
         raise ValueError(
             f"No historical candles returned for {symbol} at {interval}. "
