@@ -190,6 +190,7 @@ html[data-style="neo"] main,
 html[data-style="modern"] main{padding:14px 16px 32px;gap:14px}
 
 .page{display:none;flex-direction:column}
+html body .page>*+*{margin-top:0}
 .page.active{display:flex;animation:fadeIn .14s ease-out}
 html[data-style="neo"] .page.active,
 html[data-style="modern"] .page.active{gap:12px}

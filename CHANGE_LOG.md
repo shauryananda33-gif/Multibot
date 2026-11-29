@@ -59,12 +59,6 @@
 
 ---
 
-# MULTIBOT2 — Change Log & Session Context Anchor
-
-> **Rule for future sessions:** Always read this file first before starting work so context, architectural decisions, recent fixes, and pending manual steps are never lost. Update this file whenever code, docs, or infrastructure changes are made.
-
----
-
 ## 2026-11-28 (Session 4) — Dashboard v2 Merge & Release v3.6.0
 
 ### Summary
