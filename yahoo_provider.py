@@ -420,6 +420,9 @@ class YahooProvider:
             payload = json.loads(decoded)
             frame = pd.DataFrame(payload["data"], columns=payload["columns"])
             frame.index = pd.to_datetime(payload["index"], utc=True).tz_convert(IST_TIMEZONE)
+            frame = self._sanitize_ohlc(frame.sort_index())
+            if frame.empty:
+                return None
             logger.info("Yahoo persistent cache hit | symbol=%s age_seconds=%d", key[0], int(age))
             return frame, age
         except Exception as exc:
