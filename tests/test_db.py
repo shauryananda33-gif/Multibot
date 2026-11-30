@@ -43,6 +43,16 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
         non_directional, pipeline_status="NON_DIRECTIONAL",
     )
 
+    market_error = SimpleNamespace(
+        strategy="sweep_v2", version="2.0.0", symbol="EURUSD=X", direction="NO_SIGNAL",
+        timestamp=pd.Timestamp("2026-11-22T10:06:00+05:30"), timeframe="4h",
+        reason="MARKET_DATA_ERROR", metadata={"diagnostics": {"failing_field": "close"}},
+    )
+    db.record_signal_event(
+        "signal-error", "sweep_v2|EURUSD=X|NO_SIGNAL|2026-11-22T10:06",
+        market_error, pipeline_status="ERROR",
+    )
+
     original_connect = db._connect
     connection_count = 0
 
@@ -55,9 +65,11 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
     rows = db.load_signal_history(500)
 
     assert connection_count == 1
-    assert len(rows) == 1
-    assert rows[0]["direction"] == "BUY"
-    assert all(row["direction"] in {"BUY", "SELL"} for row in rows)
+    assert len(rows) == 2
+    assert rows[0]["pipeline_status"] == "ERROR"
+    assert rows[0]["metadata"]["diagnostics"]["failing_field"] == "close"
+    assert rows[1]["direction"] == "BUY"
+    assert all(row["direction"] in {"BUY", "SELL"} or row["pipeline_status"] == "ERROR" for row in rows)
     assert rows[0]["delivery"] == {
         "status": "SENT",
         "attempted_at": "2026-11-22T10:02:00+05:30",
