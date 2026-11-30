@@ -9,3 +9,4 @@ Generated from release_notes.py.
 - 🔇 Per-sweep scan noise is gone: Scan complete Telegram alerts stay opt-in per channel, while reminders and trade-close notifications remain active.
 - ⚡ Render & Supabase bandwidth cuts: 180s snapshot cache with stable ETags (304), gzip compression (>=512B), 150-signal history cap, and redacted Telegram channel secrets.
 - 🛡️ 5m Bitcoin scan resilience: live 5m scans fetch a bounded 5-day window and Yahoo candles are persisted in the shared cache for stale-data fallback during provider throttling.
+- 🧭 Dashboard signal visibility: directional BUY/SELL events are shown for 24 hours independently of the 1-hour trade freshness rule; non-directional scan outcomes no longer crowd valid signals out of the dashboard history.
