@@ -171,6 +171,6 @@
 ## 2026-11-30 — Dashboard 24-hour signal visibility
 
 - Root cause: the dashboard's 150-row signal query included `NEUTRAL`/non-directional scan outcomes. Frequent scans could crowd actual BUY/SELL events out of the dashboard response.
-- The dashboard history query now returns directional BUY/SELL events only, keeping its existing bounded history and reducing irrelevant payload rows.
+- The dashboard history query now returns directional BUY/SELL events plus explicit `ERROR` diagnostic rows, while excluding routine non-directional scan outcomes. This keeps the existing bounded history useful without hiding market-data failure diagnostics.
 - Overview signal visibility is now a rolling 24-hour window, independent of the 1-hour freshness rule used for trade eligibility. A signal can remain visible after it becomes stale; it is not made actionable again.
 - Updated dashboard labels and added regression coverage for directional-only history and 24-hour visibility.
