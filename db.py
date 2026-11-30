@@ -779,11 +779,11 @@ CREATE INDEX IF NOT EXISTS scan_runs_started_idx ON scan_runs(started_at DESC);
                       s.first_sent_at AS state_first_sent_at,
                       s.last_sent_at AS state_last_sent_at
                FROM signal_events e
-               WHERE e.direction IN ('BUY','SELL')
                LEFT JOIN (SELECT signal_id,MAX(id) AS max_id FROM deliveries GROUP BY signal_id) latest
                  ON latest.signal_id=e.signal_id
                LEFT JOIN deliveries d ON d.id=latest.max_id
                LEFT JOIN signals s ON s.signal_key=e.signal_key
+               WHERE e.direction IN ('BUY','SELL')
                ORDER BY e.timestamp DESC LIMIT ?"""
 
     def load_signal_history(self,limit=500):
