@@ -12,6 +12,11 @@ const px = (v) => { const n = Number(v); if (!Number.isFinite(n)) return "—"; 
 const tsFmt = (v) => { if (!v) return "—"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "—" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(d); };
 const dayKey = (v) => { if (!v) return "unknown"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "unknown" : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); };
 const dayLabel = (k) => k === "unknown" ? "Unknown" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" }).format(new Date(`${k}T00:00:00`));
+const SIGNAL_DISPLAY_RETENTION_MS = 24 * 60 * 60 * 1000;
+function signalWithinDisplayRetention(signal, now = Date.now()) {
+  const timestamp = Date.parse(signal?.timestamp || "");
+  return Number.isFinite(timestamp) && timestamp <= now + 5 * 60 * 1000 && now - timestamp <= SIGNAL_DISPLAY_RETENTION_MS;
+}
 
 const state = {
   page: "overview",
@@ -135,7 +140,8 @@ function renderOverview() {
   const open = trades.map((t, i) => ({ t, i })).filter((x) => String(x.t.status).toUpperCase() === "OPEN");
   const closed = trades.filter((t) => String(t.status).toUpperCase() === "CLOSED");
   const sigs = (Array.isArray(d.signals) ? d.signals : []).filter((s) => ["BUY", "SELL"].includes(String(s.direction || s.signal).toUpperCase()));
-  const active = sigs.filter((s) => s.actionable || String(s.freshness).toUpperCase() === "FRESH");
+  // Visibility lasts 24 hours; freshness still controls whether a signal is actionable.
+  const recentSignals = sigs.filter((s) => signalWithinDisplayRetention(s));
 
   const start = accts.reduce((a, x) => a + Number(x.starting_balance || 0), 0) || 100000;
   const eq = accts.reduce((a, x) => a + Number(x.balance || 0), 0) || start;
@@ -145,7 +151,7 @@ function renderOverview() {
   $("ovPnl").textContent = inr(pnl);
   $("ovPnl").className = pnl >= 0 ? "pos" : "neg";
   $("ovOpen").textContent = String(open.length);
-  $("ovSignals").textContent = String(active.length);
+  $("ovSignals").textContent = String(recentSignals.length);
 
   const scan = d.scan || {};
   $("ovScanBar").textContent = String(scan.status).toUpperCase() === "COMPLETE"
@@ -172,7 +178,7 @@ function renderOverview() {
   $("ovEqChart").innerHTML = equitySvg(pts);
 
   $("ovOpenList").innerHTML = open.length ? open.map((x) => tradeRowHtml(x.t, x.i)).join("") : `<div class="empty-box">No open positions</div>`;
-  $("ovSigList").innerHTML = active.length ? active.slice(0, 5).map(signalRowHtml).join("") : `<div class="empty-box">No active signals</div>`;
+  $("ovSigList").innerHTML = recentSignals.length ? recentSignals.slice(0, 5).map(signalRowHtml).join("") : `<div class="empty-box">No signals in the last 24 hours</div>`;
   $("whatsNewList").innerHTML = (d.whats_new || []).map((w) => `<li>${esc(w)}</li>`).join("");
   $("whatsNewTitle").textContent = `What's New — v${d.version || "3.5.0"}`;
 }
