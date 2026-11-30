@@ -33,6 +33,26 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
     db.record_delivery(signal_id, channel="telegram", status="SENT", attempted_at="2026-11-22T10:02:00+05:30")
     db.record_signal_send("sweep_v2|BTC-USD|BUY|2026-11-22", "2026-11-22T10:02:00+05:30")
 
+    non_directional = SimpleNamespace(
+        strategy="sweep_v2", version="2.0.0", symbol="AUDUSD=X", direction="NEUTRAL",
+        timestamp=pd.Timestamp("2026-11-22T10:05:00+05:30"), timeframe="4h",
+        reason="no sweep", metadata={},
+    )
+    db.record_signal_event(
+        "signal-neutral", "sweep_v2|AUDUSD=X|NEUTRAL|2026-11-22T10:05",
+        non_directional, pipeline_status="NON_DIRECTIONAL",
+    )
+
+    market_error = SimpleNamespace(
+        strategy="sweep_v2", version="2.0.0", symbol="EURUSD=X", direction="NO_SIGNAL",
+        timestamp=pd.Timestamp("2026-11-22T10:06:00+05:30"), timeframe="4h",
+        reason="MARKET_DATA_ERROR", metadata={"diagnostics": {"failing_field": "close"}},
+    )
+    db.record_signal_event(
+        "signal-error", "sweep_v2|EURUSD=X|NO_SIGNAL|2026-11-22T10:06",
+        market_error, pipeline_status="ERROR",
+    )
+
     original_connect = db._connect
     connection_count = 0
 
@@ -45,14 +65,19 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
     rows = db.load_signal_history(500)
 
     assert connection_count == 1
-    assert len(rows) == 1
-    assert rows[0]["delivery"] == {
+    assert len(rows) == 2
+    assert rows[0]["pipeline_status"] == "ERROR"
+    assert rows[0]["metadata"]["diagnostics"]["failing_field"] == "close"
+    assert rows[1]["direction"] == "BUY"
+    assert all(row["direction"] in {"BUY", "SELL"} or row["pipeline_status"] == "ERROR" for row in rows)
+    buy_row = next(row for row in rows if row["direction"] == "BUY")
+    assert buy_row["delivery"] == {
         "status": "SENT",
         "attempted_at": "2026-11-22T10:02:00+05:30",
         "error": None,
         "message_type": None,
     }
-    assert rows[0]["send_state"] == {
+    assert buy_row["send_state"] == {
         "send_count": 1,
         "first_sent_at": "2026-11-22T10:02:00+05:30",
         "last_sent_at": "2026-11-22T10:02:00+05:30",

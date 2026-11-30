@@ -783,6 +783,7 @@ CREATE INDEX IF NOT EXISTS scan_runs_started_idx ON scan_runs(started_at DESC);
                  ON latest.signal_id=e.signal_id
                LEFT JOIN deliveries d ON d.id=latest.max_id
                LEFT JOIN signals s ON s.signal_key=e.signal_key
+               WHERE e.direction IN ('BUY','SELL') OR e.pipeline_status='ERROR'
                ORDER BY e.timestamp DESC LIMIT ?"""
 
     def load_signal_history(self,limit=500):

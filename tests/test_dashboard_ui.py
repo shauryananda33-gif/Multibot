@@ -63,3 +63,11 @@ def test_tools_strategy_contract_shows_supported_assets_and_routed_books():
     app = (ROOT / "app.js").read_text(encoding="utf-8")
     assert "s.assets" in app
     assert 'Object.values(s.routes || {}).flat().map(acctName)' in app
+
+
+def test_overview_keeps_directional_signals_visible_for_24_hours():
+    assert "SIGNAL_DISPLAY_RETENTION_MS = 24 * 60 * 60 * 1000" in APP
+    assert "signalWithinDisplayRetention(s)" in APP
+    assert "const recentSignals = sigs.filter" in APP
+    assert "No signals in the last 24 hours" in APP
+    assert "Visible for 24h" in HTML
