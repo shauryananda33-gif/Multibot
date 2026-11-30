@@ -70,13 +70,14 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
     assert rows[0]["metadata"]["diagnostics"]["failing_field"] == "close"
     assert rows[1]["direction"] == "BUY"
     assert all(row["direction"] in {"BUY", "SELL"} or row["pipeline_status"] == "ERROR" for row in rows)
-    assert rows[0]["delivery"] == {
+    buy_row = next(row for row in rows if row["direction"] == "BUY")
+    assert buy_row["delivery"] == {
         "status": "SENT",
         "attempted_at": "2026-11-22T10:02:00+05:30",
         "error": None,
         "message_type": None,
     }
-    assert rows[0]["send_state"] == {
+    assert buy_row["send_state"] == {
         "send_count": 1,
         "first_sent_at": "2026-11-22T10:02:00+05:30",
         "last_sent_at": "2026-11-22T10:02:00+05:30",
