@@ -33,6 +33,16 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
     db.record_delivery(signal_id, channel="telegram", status="SENT", attempted_at="2026-11-22T10:02:00+05:30")
     db.record_signal_send("sweep_v2|BTC-USD|BUY|2026-11-22", "2026-11-22T10:02:00+05:30")
 
+    non_directional = SimpleNamespace(
+        strategy="sweep_v2", version="2.0.0", symbol="AUDUSD=X", direction="NEUTRAL",
+        timestamp=pd.Timestamp("2026-11-22T10:05:00+05:30"), timeframe="4h",
+        reason="no sweep", metadata={},
+    )
+    db.record_signal_event(
+        "signal-neutral", "sweep_v2|AUDUSD=X|NEUTRAL|2026-11-22T10:05",
+        non_directional, pipeline_status="NON_DIRECTIONAL",
+    )
+
     original_connect = db._connect
     connection_count = 0
 
@@ -46,6 +56,8 @@ def test_load_signal_history_batches_delivery_and_send_state(tmp_path):
 
     assert connection_count == 1
     assert len(rows) == 1
+    assert rows[0]["direction"] == "BUY"
+    assert all(row["direction"] in {"BUY", "SELL"} for row in rows)
     assert rows[0]["delivery"] == {
         "status": "SENT",
         "attempted_at": "2026-11-22T10:02:00+05:30",
