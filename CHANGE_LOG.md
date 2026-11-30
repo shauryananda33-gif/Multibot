@@ -166,3 +166,11 @@
 - **Render & GitHub:** Push local commits to `origin/main` so Render deploys the Session 2 fixes.
 - **Candle CSV Baselines:** Run `python tools/sync_candle_csvs.py` locally (or trigger **Sync Candle CSVs** in GitHub Actions) to populate `data/candles/`.
 - **Pytest:** Run `python -m pytest -x -q` in an environment with Python + dependencies installed (`pytest` is not available in the local Windows agent shell).
+
+
+## 2026-11-30 — Dashboard 24-hour signal visibility
+
+- Root cause: the dashboard's 150-row signal query included `NEUTRAL`/non-directional scan outcomes. Frequent scans could crowd actual BUY/SELL events out of the dashboard response.
+- The dashboard history query now returns directional BUY/SELL events only, keeping its existing bounded history and reducing irrelevant payload rows.
+- Overview signal visibility is now a rolling 24-hour window, independent of the 1-hour freshness rule used for trade eligibility. A signal can remain visible after it becomes stale; it is not made actionable again.
+- Updated dashboard labels and added regression coverage for directional-only history and 24-hour visibility.
