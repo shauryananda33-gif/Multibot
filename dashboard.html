@@ -7,12 +7,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261129.2">
-  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261129.2">
-  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261129.2">
+  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261206.20">
+  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261206.20">
+  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261206.20">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
-</head>
+<style>#btResults .kpi-bar,#bldResults .kpi-bar,#pyResults .kpi-bar{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important}#btResults .kpi-item,#bldResults .kpi-item,#pyResults .kpi-item{min-width:0!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:2px!important;padding:8px 10px!important}#btResults .kpi-item strong,#bldResults .kpi-item,#pyResults .kpi-item strong{font-size:clamp(13px,1.4vw,16px)!important;word-break:break-word!important}</style><style>select,select option,input.date-input{background:var(--surface,#14171c)!important;color:var(--text,#e5e7eb)!important;color-scheme:dark light}.sel-wrap{border:0!important;background:transparent!important;overflow:visible!important;box-shadow:none!important}.sel-wrap::after{content:none!important;display:none!important}.sel-wrap select,.bt-form select,#page-builder select,#page-pylab select{width:100%!important;padding:6px 10px!important;min-height:32px!important;height:32px!important;box-sizing:border-box!important}#page-backtest select,#page-backtest input.date-input,#page-builder select,#page-pylab select,#page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important;background:var(--surface)!important;color:var(--text)!important;box-sizing:border-box!important}html[data-style="neo"] #page-backtest select,html[data-style="neo"] #page-backtest input.date-input,html[data-style="neo"] #page-builder select,#page-pylab select,html[data-style="neo"] #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea,html.neo-mode #page-backtest select,html.neo-mode #page-backtest input.date-input,html.neo-mode #page-builder select,#page-pylab select,html.neo-mode #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}#bldLegs .bld-del-btn{background:var(--accent)!important;color:var(--accent-fg)!important;font-weight:700!important;min-height:32px!important;height:32px!important;padding:0 12px!important;border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important}html[data-style="neo"] #bldLegs .bld-del-btn,html.neo-mode #bldLegs .bld-del-btn{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}</style><style>#page-backtest .bt-form,#page-builder .bt-form,#page-pylab .bt-form{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important;align-items:end!important}#btChartWrap,#bldChartWrap{overflow:hidden!important}#btResults .bt-box,#bldResults .bt-box,#pyResults .bt-box{overflow:hidden!important}#btResults .bt-box .bt-scroll,#bldResults .bt-box,#pyResults .bt-box .bt-scroll,#btResults .bt-box .ledger-list,#bldResults .bt-box,#pyResults .bt-box .ledger-list{max-height:360px!important;overflow-y:auto!important}</style><style>@media(max-width:760px){nav.rail{display:grid!important;grid-template-columns:repeat(8,minmax(0,1fr))!important;align-items:stretch!important;gap:2px!important;width:100%!important;height:56px!important;padding:4px 4px calc(4px + env(safe-area-inset-bottom))!important;overflow:hidden!important}nav.rail .nav-btn{width:100%!important;min-width:0!important;height:100%!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;padding:2px 1px!important;gap:2px!important;font-size:9px!important;line-height:1.1!important}nav.rail .nav-btn svg{width:14px!important;height:14px!important;flex:0 0 14px!important}nav.rail .nav-btn span{display:block!important;max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}}</style></head>
 <body>
   <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
@@ -60,6 +60,18 @@
       <button class="nav-btn" data-page="calendar" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
         <span>Calendar</span>
+      </button>
+      <button class="nav-btn" data-page="backtest" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>Backtest</span>
+      </button>
+      <button class="nav-btn" data-page="builder" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span>Builder</span>
+      </button>
+      <button class="nav-btn" data-page="openalgo" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        <span>OpenAlgo</span>
       </button>
       <button class="nav-btn" data-page="tools" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -186,6 +198,109 @@
         <div id="calList" class="group-stack"></div>
       </section>
 
+      <!-- BACKTEST: Dedicated full-page interactive lab -->
+      <section id="page-backtest" class="page">
+        <div class="page-head">
+          <div><h2>Backtest Lab</h2><small>Interactive OHLC + Trade Markers</small></div>
+        </div>
+        <div class="pane-section boxed">
+          <div class="bt-form">
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Strategy (Algo logic)</small><span class="sel-wrap"><select id="btStrategy" aria-label="Strategy"></select></span></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Asset (Market symbol)</small><span class="sel-wrap"><select id="btSymbol" aria-label="Asset"></select></span></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Period (Lookback)</small><span class="sel-wrap"><select id="btPeriod" aria-label="Period"></select></span></div>
+            <div id="btSubWrap" hidden style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">6M Window (H1/H2)</small><span class="sel-wrap"><select id="btSubPeriod" aria-label="6M Window"><option value="last6">Last 6 Months</option><option value="h1">H1 (Jan–Jun)</option><option value="h2">H2 (Jul–Dec)</option></select></span></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Start Date</small><input id="btStart" class="date-input" type="date" min="2015-01-01" max="2026-12-06" aria-label="Start date" style="width:100%"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">End Date</small><input id="btEnd" class="date-input" type="date" min="2015-01-01" max="2026-12-06" aria-label="End date" style="width:100%"></div>
+            <div style="display:flex;gap:6px">
+              <button id="btRunBtn" class="btn primary" type="button" style="flex:1">Run Backtest</button>
+              <button id="btClearBtn" class="btn" type="button" hidden>Clear</button>
+            </div>
+          </div>
+          <div id="btStatus" class="muted-note" style="margin-top:8px">Select strategy, asset and period to test.</div>
+        </div>
+        <div id="btChartCard" class="pane-section boxed" hidden style="margin-top:12px">
+          <div class="sec-head" style="flex-wrap:wrap;gap:8px">
+            <div><b>Price, Indicators &amp; Trade Markers</b> <small id="btChartMeta" style="margin-left:6px"></small></div>
+            <div id="btChartTools" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px"></div>
+          </div>
+          <div id="btChartWrap" style="width:100%;height:400px;margin-top:8px;background:#131722;border-radius:6px"></div>
+          <div id="btTradeWhy" class="muted-note" style="margin-top:8px;font-size:12px">Hover chart to inspect bars &amp; why trades were taken.</div>
+        </div>
+        <div id="btResults" hidden style="margin-top:12px"></div>
+      </section>
+
+      <!-- STRATEGY BUILDER & INDICES TESTER -->
+      <section id="page-builder" class="page">
+        <div class="page-bar">
+          <div><h2>Indices Strategy Builder &amp; Tester</h2><small>NIFTY · BANKNIFTY · SENSEX (Local 1m Parquet + NSE Costs)</small></div>
+          <span class="ro-badge" id="bldDataBadge">Local F&amp;O Parquet</span>
+        </div>
+        <div class="pane-section boxed">
+          <div class="sec-head" style="margin-bottom:8px"><b>Prebuilt &amp; Saved Templates</b><small id="bldTemplateDesc">Select a StockMock/OpenAlgo template or build custom legs</small></div>
+          <div id="bldTemplates" class="chip-row" style="margin-bottom:10px"></div>
+          <div class="bt-form">
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Index (Underlying &amp; Lot)</small><span class="sel-wrap"><select id="bldSymbol" aria-label="Index">
+              <option value="NIFTY">NIFTY 50 (Lot 75)</option>
+              <option value="BANKNIFTY">BANK NIFTY (Lot 30)</option>
+              <option value="SENSEX">SENSEX (Lot 20)</option>
+            </select></span></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Expiry Filter (Days to Expiry)</small><span class="sel-wrap"><select id="bldExpiry" aria-label="Expiry Filter">
+              <option value="all">All Expiries</option>
+              <option value="0_2dte">0–2 DTE (Expiry Week)</option>
+              <option value="0dte">0 DTE Only</option>
+            </select></span></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Entry Time (IST entry bar)</small><input id="bldEntry" class="date-input" type="time" value="09:20"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Exit Time (IST EOD square-off)</small><input id="bldExit" class="date-input" type="time" value="15:15"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Start Date (Test from)</small><input id="bldStart" class="date-input" type="date" value="2026-04-01" min="2021-05-24" max="2026-08-04"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">End Date (Test until)</small><input id="bldEnd" class="date-input" type="date" value="2026-07-02" min="2021-05-24" max="2026-08-04"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Slippage % (Per-side fill cost)</small><input id="bldSlip" class="date-input" type="number" step="0.1" min="0" max="5" value="0.5"></div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:6px 0" title="Includes Rs 20/order brokerage, STT, SEBI, NSE txn, stamp duty, 18% GST"><input id="bldCosts" type="checkbox" checked> NSE STT &amp; Taxes (Real fees)</label>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Trailing SL % (0=Off)</small><input id="bldTsl" class="date-input" type="number" step="1" min="0" max="90" value="0"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Combined MTM SL ₹ (0=Off)</small><input id="bldMtmSl" class="date-input" type="number" step="500" min="0" value="0"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Combined MTM Target ₹ (0=Off)</small><input id="bldMtmTp" class="date-input" type="number" step="500" min="0" value="0"></div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:6px 0" title="When one leg hits SL, move remaining legs SL to their entry price"><input id="bldMoveCost" type="checkbox"> Move SL to Cost</label>
+          </div>
+
+          <div style="margin-top:12px;border-top:var(--bw,1px) solid var(--line);padding-top:10px">
+            <div class="sec-head" style="margin-bottom:6px">
+              <b>Strategy Legs</b>
+              <div style="display:flex;gap:6px">
+                <button id="bldAddLegBtn" class="btn" type="button">+ Add Leg</button>
+                <button id="bldSaveBtn" class="btn" type="button">Save Strategy</button>
+                <button id="bldRunBtn" class="btn primary" type="button">Run F&amp;O Backtest</button>
+              </div>
+            </div>
+            <div id="bldLegs" style="display:flex;flex-direction:column;gap:6px"></div>
+          </div>
+          <div id="bldStatus" class="muted-note" style="margin-top:8px">Pick a template or add legs, then click Run F&amp;O Backtest.</div>
+        </div>
+
+        <div id="bldResults" hidden style="margin-top:12px"></div>
+      </section>
+
+      <!-- ORIGINAL OPENALGO PAGES PREVIEW -->
+      <section id="page-openalgo" class="page">
+        <div class="page-bar">
+          <div><h2>OpenAlgo Native Workspace</h2><small>Live original OpenAlgo pages (Python Strategy, Historify, Sandbox, Straddle, Flow)</small></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button id="oaReloadBtn" class="btn" type="button">Reload</button>
+            <a id="oaExtLink" class="btn primary" href="https://openalgo.multibotgo.duckdns.org/python" target="_blank" rel="noopener">Open in New Tab ↗</a>
+          </div>
+        </div>
+        <div class="pane-section boxed" style="padding:10px">
+          <div id="oaTabs" class="chip-row" style="margin-bottom:10px">
+            <button class="chip active" data-oa="/python" type="button">Python Strategy (/python)</button>
+            <button class="chip" data-oa="/historify" type="button">Historify Data (/historify)</button>
+            <button class="chip" data-oa="/openscript" type="button">OpenScript (/openscript)</button>
+            <button class="chip" data-oa="/custom-straddle" type="button">Custom Straddle</button>
+            <button class="chip" data-oa="/sandbox" type="button">Sandbox (/sandbox)</button>
+            <button class="chip" data-oa="/flow" type="button">Flow Builder (/flow)</button>
+            <button class="chip" data-oa="/" type="button">Dashboard (/)</button>
+          </div>
+          <iframe id="oaFrame" src="https://openalgo.multibotgo.duckdns.org/python" title="OpenAlgo Workspace" style="width:100%;height:calc(100vh - 200px);min-height:680px;border:var(--bw,1px) solid var(--line);border-radius:var(--radius,6px);background:#0d0e11"></iframe>
+        </div>
+      </section>
+
       <!-- TOOLS -->
       <section id="page-tools" class="page">
         <div class="page-bar">
@@ -205,22 +320,7 @@
           </div>
         </details>
 
-        <details class="pane-section boxed" open>
-          <summary class="sec-head clickable"><b>Historical Backtest</b><small>Real Yahoo candles</small></summary>
-          <div>
-            <div class="bt-form">
-              <span class="sel-wrap"><select id="btStrategy" aria-label="Strategy"></select></span>
-              <span class="sel-wrap"><select id="btSymbol" aria-label="Asset"></select></span>
-              <span class="sel-wrap"><select id="btPeriod" aria-label="Period"></select></span>
-              <div style="display:flex;gap:6px">
-                <button id="btRunBtn" class="btn primary" type="button" style="flex:1">Run</button>
-                <button id="btClearBtn" class="btn" type="button" hidden>Clear</button>
-              </div>
-            </div>
-            <div id="btStatus" class="muted-note" style="margin-top:8px">Select strategy, asset and period to test.</div>
-            <div id="btResults" hidden></div>
-          </div>
-        </details>
+
 
         <details class="pane-section boxed">
           <summary class="sec-head clickable"><b>Accounts & Limits</b><small id="toolsAcctCount">5 books</small></summary>
@@ -267,6 +367,7 @@
     </aside>
   </div>
 
-  <script src="/app.js?v=3.6.0.20261129.2" defer></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" defer></script>
+  <script src="/app.js?v=3.6.0.20261206.20" defer></script>
 </body>
 </html>

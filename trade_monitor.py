@@ -4,6 +4,7 @@ import logging
 import pandas as pd
 from config import ACCOUNT_SIZES,LIVE_ASSET_MAP,account_names
 from db import DatabaseManager
+from fsm_states import TradeStatus, transition_trade_status
 from trading import AccountState,PaperTrade,TradePlan,close_trade,realized_pnl
 from notification_service import NotificationService
 from telegram import trade_closed_message
@@ -34,7 +35,7 @@ class TradeMonitor:
         current=pd.Timestamp.now(tz="Asia/Kolkata") if now is None else pd.Timestamp(now)
         if current.tzinfo is None: raise ValueError("now must be timezone-aware")
         closed=[]; errors=[]
-        open_rows = self.database.load_trades("OPEN")
+        open_rows = self.database.load_trades(TradeStatus.OPEN.value)
         for row in open_rows:
             symbol=row.get("symbol")
             try:
@@ -50,7 +51,7 @@ class TradeMonitor:
                 closed_trade=close_trade(trade,exit_price=exit_price,exit_timestamp=current,exit_reason=reason)
                 with self.account_lock:
                     pnl=realized_pnl(trade,exit_price=exit_price)
-                    payload=dict(row); payload.update({"status":"CLOSED","exit_price":exit_price,"exit_reason":reason,"closed_at":current.isoformat(),"pnl":pnl,"result":"WIN" if pnl>=0 else "LOSS"})
+                    next_status=transition_trade_status(row.get("status",TradeStatus.OPEN.value),TradeStatus.CLOSED); payload=dict(row); payload.update({"status":next_status.value,"exit_price":exit_price,"exit_reason":reason,"closed_at":current.isoformat(),"pnl":pnl,"result":"WIN" if pnl>=0 else "LOSS"})
                     opened_ts = pd.Timestamp(row.get("opened_at") or row.get("signal_ts"))
                     if opened_ts.tzinfo is None:
                         opened_ts = opened_ts.tz_localize("Asia/Kolkata")
@@ -78,5 +79,5 @@ class TradeMonitor:
                 closed.append(payload)
             except Exception as exc:
                 logger.exception("Trade monitor failed for %s",row.get("id")); errors.append({"id":row.get("id"),"symbol":symbol,"reason":str(exc)})
-        remaining = len(open_rows) - len(closed) if not errors else len(self.database.load_trades("OPEN"))
+        remaining = len(open_rows) - len(closed) if not errors else len(self.database.load_trades(TradeStatus.OPEN.value))
         return {"status":"OK" if not errors else "PARTIAL","closed":closed,"errors":errors,"active_trades":max(0, remaining),"timestamp":current.isoformat()}

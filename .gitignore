@@ -42,3 +42,8 @@ skills-lock.json
 # NOTE: multibot2-ai-rebuild-kit.zip is deliberately NOT ignored.
 # It is a requested deliverable, not a local build artefact. Its contents are
 # all tracked repo files; rebuild it with the commands in docs/KIT_README.md.
+
+# Large local F&O Parquet & sandbox data
+data/fno/
+data/builder_strategies.json
+data/py_strategies/

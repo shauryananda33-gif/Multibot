@@ -519,13 +519,15 @@ html[data-style="modern"] .drawer{backdrop-filter:blur(22px);-webkit-backdrop-fi
   .shell{flex-direction:column}
   .rail{
     position:fixed;top:auto;bottom:0;left:0;right:0;z-index:40;width:100%;height:58px;flex:none;
-    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;
+    display:flex;flex-wrap:nowrap;align-items:stretch;gap:6px;
     padding:5px 8px calc(5px + env(safe-area-inset-bottom));
-    border-right:0;border-top:var(--bw) solid var(--line);overflow:visible;
+    border-right:0;border-top:var(--bw) solid var(--line);
+    overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;
   }
+  .rail::-webkit-scrollbar{display:none}
   .nav-btn{
-    width:100%;height:100%;flex-direction:column;gap:2px;padding:3px 2px;
-    font-size:10.5px;align-items:center;justify-content:center;text-align:center;
+    flex:1 0 auto!important;width:auto!important;min-width:52px;height:100%;flex-direction:column;gap:2px;padding:4px 6px;
+    font-size:10.5px;align-items:center;justify-content:center;text-align:center;white-space:nowrap;
   }
   html[data-style="neo"] .nav-btn.active{box-shadow:2px 2px 0 var(--line)}
   html[data-style="neo"][data-theme="dark"] .nav-btn.active{box-shadow:2px 2px 0 var(--accent)}

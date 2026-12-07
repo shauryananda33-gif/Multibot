@@ -5,6 +5,7 @@ import math
 import pandas as pd
 from config import ACCOUNT_SIZES, LIVE_ASSET_MAP, USD_TO_INR
 from trading import AccountState, quantity_for_risk
+from fsm_states import ExitReason
 from strategies.base import Signal
 
 @dataclass(frozen=True)
@@ -216,7 +217,7 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
         direction_sign = 1.0 if signal.direction == "BUY" else -1.0
         exit_price = None
         exit_i = i
-        exit_reason = "END_OF_DATA"
+        exit_reason = ExitReason.END_OF_DATA.value
         for j in range(i, len(f)):
             op = float(f.open.iloc[j])
             hi = float(f.high.iloc[j])
@@ -225,29 +226,29 @@ def _simulate(frame, strategy, symbol, account, account_resolver=None, start_at=
                 # Gaps fill at the open; otherwise intrabar stop is evaluated
                 # before target when OHLC cannot reveal which happened first.
                 if op <= sl:
-                    exit_price, exit_i, exit_reason = op, j, "STOP_LOSS_GAP"
+                    exit_price, exit_i, exit_reason = op, j, ExitReason.STOP_LOSS_GAP.value
                     break
                 if op >= tp:
-                    exit_price, exit_i, exit_reason = op, j, "TAKE_PROFIT_GAP"
+                    exit_price, exit_i, exit_reason = op, j, ExitReason.TAKE_PROFIT_GAP.value
                     break
                 if lo <= sl:
-                    exit_price, exit_i, exit_reason = sl, j, "STOP_LOSS"
+                    exit_price, exit_i, exit_reason = sl, j, ExitReason.STOP_LOSS.value
                     break
                 if hi >= tp:
-                    exit_price, exit_i, exit_reason = tp, j, "TAKE_PROFIT"
+                    exit_price, exit_i, exit_reason = tp, j, ExitReason.TAKE_PROFIT.value
                     break
             else:
                 if op >= sl:
-                    exit_price, exit_i, exit_reason = op, j, "STOP_LOSS_GAP"
+                    exit_price, exit_i, exit_reason = op, j, ExitReason.STOP_LOSS_GAP.value
                     break
                 if op <= tp:
-                    exit_price, exit_i, exit_reason = op, j, "TAKE_PROFIT_GAP"
+                    exit_price, exit_i, exit_reason = op, j, ExitReason.TAKE_PROFIT_GAP.value
                     break
                 if hi >= sl:
-                    exit_price, exit_i, exit_reason = sl, j, "STOP_LOSS"
+                    exit_price, exit_i, exit_reason = sl, j, ExitReason.STOP_LOSS.value
                     break
                 if lo <= tp:
-                    exit_price, exit_i, exit_reason = tp, j, "TAKE_PROFIT"
+                    exit_price, exit_i, exit_reason = tp, j, ExitReason.TAKE_PROFIT.value
                     break
 
             # Track unrealised equity at each candle close while a position is

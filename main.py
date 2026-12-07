@@ -256,7 +256,101 @@ def monitor_loop():
             break
         except Exception: logger.exception("Monitor cycle failed")
         STOP.wait(wait_seconds)
-def _backtest_payload(strategy,symbol,period):
+from datetime import date as _date
+from pydantic import BaseModel, Field, model_validator
+
+class BacktestQuery(BaseModel):
+    strategy: str = Field(min_length=1)
+    symbol: str = Field(min_length=1)
+    period: str = "1y"
+    start: _date | None = Field(default=None, ge=_date(2015, 1, 1), le=_date(2030, 12, 31))
+    end: _date | None = Field(default=None, ge=_date(2015, 1, 1), le=_date(2030, 12, 31))
+
+    @model_validator(mode="after")
+    def _check_order(self):
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("Start date must be on or before End date.")
+        return self
+
+
+def _resolve_calendar_preset(period, sub_period, ref_dt):
+    import calendar
+    d = ref_dt.date()
+    p = (period or "").lower()
+    if p in ("1w", "7d", "week"):
+        # Previous completed Mon-Sun week
+        monday_this = d - pd.Timedelta(days=d.weekday())
+        end_d = monday_this - pd.Timedelta(days=1)
+        start_d = end_d - pd.Timedelta(days=6)
+        return start_d.isoformat(), end_d.isoformat(), f"Week {start_d.strftime('%d %b')} – {end_d.strftime('%d %b %Y')}"
+    if p in ("1mo", "30d", "month"):
+        first_this = d.replace(day=1)
+        end_d = first_this - pd.Timedelta(days=1)
+        start_d = end_d.replace(day=1)
+        return start_d.isoformat(), end_d.isoformat(), f"{start_d.strftime('%b %Y')} ({start_d.strftime('%d %b')} – {end_d.strftime('%d %b')})"
+    if p == "3mo":
+        first_this = d.replace(day=1)
+        end_d = first_this - pd.Timedelta(days=1)
+        m = end_d.month - 2
+        y = end_d.year
+        if m <= 0:
+            m += 12; y -= 1
+        start_d = end_d.replace(year=y, month=m, day=1)
+        return start_d.isoformat(), end_d.isoformat(), f"3M: {start_d.strftime('%b %Y')} – {end_d.strftime('%b %Y')}"
+    if p == "6mo":
+        sp = (sub_period or "last6").lower()
+        if sp == "h1":
+            y = d.year if d.month > 6 else d.year - 1
+            return f"{y}-01-01", f"{y}-06-30", f"H1 {y} (Jan – Jun)"
+        if sp == "h2":
+            y = d.year - 1
+            return f"{y}-07-01", f"{y}-12-31", f"H2 {y} (Jul – Dec)"
+        first_this = d.replace(day=1)
+        end_d = first_this - pd.Timedelta(days=1)
+        m = end_d.month - 5
+        y = end_d.year
+        if m <= 0:
+            m += 12; y -= 1
+        start_d = end_d.replace(year=y, month=m, day=1)
+        return start_d.isoformat(), end_d.isoformat(), f"Last 6M: {start_d.strftime('%b %Y')} – {end_d.strftime('%b %Y')}"
+    if p == "1y":
+        y = d.year - 1
+        return f"{y}-01-01", f"{y}-12-31", f"Year {y} (Jan – Dec)"
+    return None, None, ""
+
+def _build_period_breakdown(period, signals, trades):
+    p = (period or "").lower()
+    buckets = {}
+    def _key_label(ts):
+        dt = pd.Timestamp(ts).tz_convert(IST_TIMEZONE) if pd.Timestamp(ts).tzinfo else pd.Timestamp(ts)
+        if p in ("1mo", "30d", "month"):
+            wk = (dt.day - 1) // 7 + 1
+            return f"{dt.strftime('%Y-%m')}-W{wk}", f"Week {wk} ({dt.strftime('%b')})"
+        return dt.strftime("%Y-%m"), dt.strftime("%b %Y")
+    for s in signals:
+        if not s.is_directional:
+            continue
+        k, lbl = _key_label(s.timestamp)
+        b = buckets.setdefault(k, {"key": k, "label": lbl, "signals": 0, "trades": 0, "wins": 0, "pnl": 0.0})
+        b["signals"] += 1
+    for t in trades:
+        k, lbl = _key_label(t.timestamp)
+        b = buckets.setdefault(k, {"key": k, "label": lbl, "signals": 0, "trades": 0, "wins": 0, "pnl": 0.0})
+        b["trades"] += 1
+        if float(t.pnl) > 0:
+            b["wins"] += 1
+        b["pnl"] = round(b["pnl"] + float(t.pnl), 2)
+    return [buckets[k] for k in sorted(buckets.keys())]
+
+def _backtest_payload(strategy,symbol,period,start_date=None,end_date=None,sub_period=None):
+    resolved_label = ""
+    if not start_date and not end_date:
+        ps, pe, pl = _resolve_calendar_preset(period, sub_period, now())
+        if ps and pe:
+            start_date, end_date, resolved_label = ps, pe, pl
+    bq = BacktestQuery(strategy=strategy, symbol=symbol, period=period, start=start_date or None, end=end_date or None)
+    start_date = bq.start.isoformat() if bq.start else None
+    end_date = bq.end.isoformat() if bq.end else None
     # Historical backtests are read-only: they may run on a standby web process.
     # Runtime-leader checks remain mandatory on every live scan/trading path.
     ensure_runtime(); key=strategy.strip().lower(); st=REGISTRY.get(key); symbol=symbol.strip().upper()
@@ -289,7 +383,15 @@ def _backtest_payload(strategy,symbol,period):
                 f"Incomplete historical data for {symbol}: requested {data_period}, "
                 f"but candles begin at {frame.index[0].isoformat()}"
             )
-    requested_start = YahooProvider._period_start(period)
+    if start_date and end_date and start_date > end_date:
+        raise ValueError("Start date must be on or before End date.")
+    if start_date:
+        frame = frame[frame.index >= pd.Timestamp(start_date, tz=frame.index.tz)]
+    if end_date:
+        frame = frame[frame.index <= pd.Timestamp(end_date + " 23:59:59", tz=frame.index.tz)]
+    if frame.empty:
+        raise ValueError(f"No candles available for {symbol} in selected date range.")
+    requested_start = pd.Timestamp(start_date, tz=frame.index.tz) if start_date else YahooProvider._period_start(period)
     # Backtests route on the same table as live dispatch, so a backtest of an
     # asset is charged to the account that would actually trade it.
     def historical_account(execution_timestamp):
@@ -359,7 +461,10 @@ def _backtest_payload(strategy,symbol,period):
             "timestamp": (trade.exit_timestamp or trade.timestamp).isoformat(),
             "equity": round(equity, 2),
         })
-    return {"ok":True,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"backtest_start":(requested_start.tz_convert(frame.index.tz).isoformat() if requested_start is not None else frame.index[0].isoformat()),"warmup_candles":int(frame.index.searchsorted(requested_start.tz_convert(frame.index.tz),side="left")) if requested_start is not None else 0,"execution_assumptions":{"entry":"next_candle_open","gap_fills":"next_available_open","same_candle_stop_target":"stop_loss_first","fees_included":False,"slippage_included":False,"open_positions_at_end":"marked_to_last_close","fx_conversion":fx_conversion_source},"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"signals_evaluated":len(result.signals),"signal_reason_counts":signal_reason_counts,"strategy_filter_diagnostics":getattr(result,"diagnostics",{}).get("strategy_filters",{}),"execution_diagnostics":getattr(result,"diagnostics",{}),"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":m.profit_factor,"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held,"account":x.account,"risk_inr":x.risk_inr,"exit_timestamp":(x.exit_timestamp or x.timestamp).isoformat(),"exit_reason":x.exit_reason} for x in result.trades][-200:],"generated_at":now().isoformat()}
+    c_frame=frame if len(frame)<=12000 else frame.resample("1h").agg({"open":"first","high":"max","low":"min","close":"last"}).dropna()
+    candles=[{"time":int(ts.timestamp()),"open":round(float(r["open"]),4),"high":round(float(r["high"]),4),"low":round(float(r["low"]),4),"close":round(float(r["close"]),4)} for ts,r in c_frame.iterrows()]
+    period_breakdown = _build_period_breakdown(period, result.signals, result.trades)
+    return {"ok":True,"resolved_range_label":resolved_label,"period_breakdown":period_breakdown,"candles":candles,"strategy":result.strategy,"strategy_id":st.manifest.id,"strategy_version":result.strategy_version,"symbol":symbol,"asset":LIVE_ASSET_MAP[symbol].label,"period":data_period,"requested_period":period,"data_interval":interval,"data_start":frame.index[0].isoformat(),"data_end":frame.index[-1].isoformat(),"backtest_start":(requested_start.tz_convert(frame.index.tz).isoformat() if requested_start is not None else frame.index[0].isoformat()),"warmup_candles":int(frame.index.searchsorted(requested_start.tz_convert(frame.index.tz),side="left")) if requested_start is not None else 0,"execution_assumptions":{"entry":"next_candle_open","gap_fills":"next_available_open","same_candle_stop_target":"stop_loss_first","fees_included":False,"slippage_included":False,"open_positions_at_end":"marked_to_last_close","fx_conversion":fx_conversion_source},"data_source":provenance.get("source"),"data_age_seconds":provenance.get("age_seconds"),"parameters":result.parameters,"candle_count":len(frame),"buy_signals":buy_signals,"sell_signals":sell_signals,"trades_taken":trades_taken,"planned_risk":planned_risk,"signals_evaluated":len(result.signals),"signal_reason_counts":signal_reason_counts,"strategy_filter_diagnostics":getattr(result,"diagnostics",{}).get("strategy_filters",{}),"execution_diagnostics":getattr(result,"diagnostics",{}),"equity_curve":equity_curve,"metrics":{"return_pct":m.return_pct,"max_drawdown_pct":m.max_drawdown_pct,"sharpe":m.sharpe,"sortino":m.sortino,"win_rate_pct":m.win_rate_pct,"profit_factor":(999.99 if m.profit_factor == float('inf') else m.profit_factor),"number_of_trades":m.number_of_trades,"average_trade":m.average_trade,"max_losing_streak":m.max_losing_streak,"exposure_pct":m.exposure_pct,"risk_adjusted_performance":m.risk_adjusted_performance,"rating":m.rating,"rating_label":m.rating_label,"breakdown":m.breakdown},"daily":[{"date":d,**v} for d,v in sorted(daily.items())],"signals":signals,"trades":[{"timestamp":x.timestamp.isoformat(),"direction":x.direction,"entry":x.entry,"exit":x.exit,"pnl":x.pnl,"bars_held":x.bars_held,"account":x.account,"risk_inr":x.risk_inr,"exit_timestamp":(x.exit_timestamp or x.timestamp).isoformat(),"exit_reason":x.exit_reason} for x in result.trades][-2000:],"generated_at":now().isoformat()}
 def _scan_error_alert_state(strategy_ids, entries=None):
     """Persisted incident rows for the dashboard's scan diagnostics (no secrets).
 
@@ -967,6 +1072,81 @@ def build_app():
             except Exception as exc:
                 logger.exception("Notification channel request failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
+        if path=="/api/telegram/test":
+            try:
+                ok=send_message(TelegramMessage("MSG-PING-V1","🧪 *MULTIBOT2 PING*\nTelegram connection is working!"),TelegramConfig.from_env())
+                return _json_response(start,{"ok":bool(ok)},env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
+        if path=="/api/pylab/init":
+            try:
+                import py_sandbox
+                return _json_response(start,py_sandbox.get_pylab_init(),env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
+        if path=="/api/pylab/script":
+            try:
+                import py_sandbox
+                nm=query.get("name",[""])[0]
+                return _json_response(start,{"ok":True,"name":nm,"code":py_sandbox.load_script(nm)},env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"404 Not Found",env=env)
+        if path in ("/api/pylab/run","/api/pylab/save","/api/pylab/delete"):
+            try:
+                import py_sandbox
+                clen=int(env.get("CONTENT_LENGTH") or 0)
+                raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
+                payload=json.loads(raw.decode("utf-8"))
+                if path=="/api/pylab/run":
+                    out=py_sandbox.run_isolated_python(payload)
+                elif path=="/api/pylab/save":
+                    out=py_sandbox.save_script(payload.get("name",""),payload.get("code",""))
+                else:
+                    out=py_sandbox.delete_script(payload.get("name",""))
+                return _json_response(start,out,env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+        if path=="/api/builder/templates":
+            try:
+                import fno_builder
+                return _json_response(start,fno_builder.get_builder_metadata(),env=env)
+            except Exception as exc:
+                logger.exception("Builder templates failed")
+                return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
+        if path in ("/api/builder/run","/api/builder/save"):
+            try:
+                import fno_builder
+                clen=int(env.get("CONTENT_LENGTH") or 0)
+                raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
+                payload=json.loads(raw.decode("utf-8"))
+                out=fno_builder.run_builder_backtest(payload) if path=="/api/builder/run" else {"ok":True,"saved":fno_builder.save_custom_strategy(payload)}
+                return _json_response(start,out,env=env)
+            except Exception as exc:
+                logger.exception("Builder request failed")
+                return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+        if path=="/api/backtest/range":
+            try:
+                ensure_runtime()
+                sym = query.get("symbol",[""])[0].strip().upper()
+                strat = query.get("strategy",[""])[0].strip().lower()
+                st = REGISTRY.get(strat)
+                iv = st.data_request(sym, period="1y")[0] if st else "1h"
+                safe = sym.replace("^","_").replace("=","_")
+                p = f"data/candles/{sym}__{iv}.csv"
+                if not os.path.exists(p):
+                    p = f"data/candles/{safe}__{iv}.csv"
+                if os.path.exists(p):
+                    with open(p,"rb") as f:
+                        f.readline()
+                        first = f.readline().decode(errors="ignore").split(",")[0][:10]
+                        f.seek(0, 2)
+                        sz = f.tell()
+                        f.seek(max(0, sz - 512))
+                        last = f.read().decode(errors="ignore").strip().splitlines()[-1].split(",")[0][:10]
+                    return _json_response(start,{"ok":True,"min":first,"max":last,"interval":iv},env=env)
+                return _json_response(start,{"ok":True,"min":"2020-01-01","max":now().date().isoformat(),"interval":iv},env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
         if path in ("/api/calendar","/api/news"):
             guard=_admin_api_guard(env,start)
             if guard is not None: return guard
