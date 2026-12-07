@@ -11,6 +11,7 @@ from config import (
     NSE_INDEX_SWEEP_HOURS_IST,
     SWEEP_MINUTE_GLOBAL,
     SWEEP_MINUTE_NSE,
+    parse_nse_holidays,
 )
 
 SCHEDULES = {
@@ -146,7 +147,8 @@ class StrategyScheduler:
             self._last[key] = due_events[-1]
             return True
         if is_nse_5m:
-            due_events = sorted(_nse_5m_events(last, current))
+            holidays = getattr(self, "_nse_holidays", None) if getattr(self, "_nse_holidays", None) is not None else parse_nse_holidays()
+            due_events = sorted(_nse_5m_events(last, current, holidays=holidays))
             if not due_events:
                 return False
             self._last[key] = due_events[-1]
@@ -180,10 +182,11 @@ class StrategyScheduler:
             next_events = sorted(_canonical_events(current, horizon))
             return max(0.0, (next_events[0] - current).total_seconds()) if next_events else 3600.0
         if is_nse_5m:
-            overdue = sorted(_nse_5m_events(last, current))
+            holidays = getattr(self, "_nse_holidays", None) if getattr(self, "_nse_holidays", None) is not None else parse_nse_holidays()
+            overdue = sorted(_nse_5m_events(last, current, holidays=holidays))
             if overdue:
                 return 0.0
-            horizon = current + pd.Timedelta(days=5)
-            next_events = sorted(_nse_5m_events(current, horizon))
+            horizon = current + pd.Timedelta(days=10)
+            next_events = sorted(_nse_5m_events(current, horizon, holidays=holidays))
             return max(0.0, (next_events[0] - current).total_seconds()) if next_events else 300.0
         return max(0.0, self.interval_seconds(strategy) - (current - last).total_seconds())

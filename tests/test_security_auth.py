@@ -5,11 +5,11 @@ from dataclasses import replace
 import main
 
 
-def _call_post(app, path, payload, headers=None):
-    body = json.dumps(payload).encode("utf-8")
+def _call_route(app, method, path, payload=None, headers=None):
+    body = json.dumps(payload or {}).encode("utf-8") if method == "POST" else b""
     env = {
         "PATH_INFO": path,
-        "REQUEST_METHOD": "POST",
+        "REQUEST_METHOD": method,
         "HTTP_HOST": "localhost:8000",
         "CONTENT_LENGTH": str(len(body)),
         "wsgi.input": io.BytesIO(body),
@@ -21,26 +21,47 @@ def _call_post(app, path, payload, headers=None):
     return captured["status"], json.loads(raw.decode("utf-8"))
 
 
-def test_mutating_and_sandbox_routes_fail_closed_without_admin_token(monkeypatch):
-    monkeypatch.setenv("ADMIN_API_TOKEN", "secret-test-token")
-    monkeypatch.setenv("ENABLE_PY_SANDBOX", "true")
+def test_all_protected_endpoints_fail_closed(monkeypatch):
     app = main.build_app()
+    protected = [
+        ("POST", "/api/pylab/run"),
+        ("POST", "/api/pylab/save"),
+        ("POST", "/api/pylab/delete"),
+        ("POST", "/api/builder/run"),
+        ("POST", "/api/builder/save"),
+        ("GET", "/api/backtest"),
+        ("POST", "/api/telegram/test"),
+    ]
 
-    for path in ("/api/pylab/run", "/api/pylab/save", "/api/pylab/delete", "/api/builder/run", "/api/builder/save"):
-        status, data = _call_post(app, path, {})
-        assert status == "401 Unauthorized", f"{path} returned {status}"
+    # 1. Missing ADMIN_API_TOKEN env var -> all fail closed 401
+    monkeypatch.delenv("ADMIN_API_TOKEN", raising=False)
+    for method, path in protected:
+        status, data = _call_route(app, method, path, headers={"HTTP_AUTHORIZATION": "Bearer anything"})
+        assert status == "401 Unauthorized", (path, status)
         assert data["ok"] is False
 
-        status2, _ = _call_post(app, path, {}, {"HTTP_X_ADMIN_TOKEN": "wrong-token"})
-        assert status2 == "401 Unauthorized"
+    # 2. Missing or wrong token when ADMIN_API_TOKEN is set -> all fail closed 401
+    monkeypatch.setenv("ADMIN_API_TOKEN", "secret-test-token")
+    monkeypatch.setenv("ENABLE_PY_SANDBOX", "true")
+    for method, path in protected:
+        st_missing, _ = _call_route(app, method, path)
+        assert st_missing == "401 Unauthorized", (path, st_missing)
+        st_wrong, _ = _call_route(app, method, path, headers={"HTTP_X_ADMIN_TOKEN": "wrong-token"})
+        assert st_wrong == "401 Unauthorized", (path, st_wrong)
+
+    # 3. Valid token passes auth guard (never 401)
+    monkeypatch.setattr(main, "ensure_runtime", lambda: None)
+    for method, path in protected:
+        st_ok, _ = _call_route(app, method, path, headers={"HTTP_AUTHORIZATION": "Bearer secret-test-token"})
+        assert st_ok != "401 Unauthorized", (path, st_ok)
 
 
 def test_sandbox_disabled_in_production_even_with_valid_token(monkeypatch):
     monkeypatch.setenv("ADMIN_API_TOKEN", "secret-test-token")
     monkeypatch.setenv("ENABLE_PY_SANDBOX", "false")
     app = main.build_app()
-    status, data = _call_post(
-        app, "/api/pylab/run", {"code": "def on_bar(c,b,h): pass"},
+    status, data = _call_route(
+        app, "POST", "/api/pylab/run", {"code": "def on_bar(c,b,h): pass"},
         {"HTTP_AUTHORIZATION": "Bearer secret-test-token"},
     )
     assert status == "403 Forbidden"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Final
 
@@ -17,6 +18,20 @@ DATA_DIR: Final[Path] = Path(
     os.getenv("MULTIBOT_DATA_DIR") or (Path(__file__).resolve().parent / "data")
 ).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+def parse_nse_holidays(raw: str | None = None) -> frozenset[str]:
+    """Parse comma-separated YYYY-MM-DD NSE market holidays into a frozen set."""
+    val = os.getenv("NSE_MARKET_HOLIDAYS", "") if raw is None else raw
+    out: set[str] = set()
+    for item in str(val).split(","):
+        s = item.strip()
+        if s:
+            date.fromisoformat(s)  # validate strict YYYY-MM-DD format
+            out.add(s)
+    return frozenset(out)
+
+
+NSE_MARKET_HOLIDAYS: Final[frozenset[str]] = parse_nse_holidays()
+
 IST_TIMEZONE: Final = "Asia/Kolkata"
 DEFAULT_TIMEFRAME: Final = "1h"
 SIGNAL_FRESHNESS_HOURS: Final = 1

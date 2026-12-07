@@ -1,0 +1,15 @@
+title = "MULTIBOT2 Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude untracked runtime/virtualenv dirs and documented non-secret strategy ID fixture"
+paths = [
+    '''^\.venv/''',
+    '''^data/''',
+    '''^\.env$''',
+]
+regexes = [
+    '''engulfing_66_sma_5m''',
+]

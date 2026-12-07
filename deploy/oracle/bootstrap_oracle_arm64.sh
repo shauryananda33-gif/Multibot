@@ -43,6 +43,8 @@ sudo -u multibot /opt/multibot2/.venv/bin/pip install -r /opt/multibot2/requirem
 
 cp /opt/multibot2/deploy/oracle/multibot2.service /etc/systemd/system/multibot2.service
 cp /opt/multibot2/deploy/oracle/Caddyfile /etc/caddy/Caddyfile
+mkdir -p /etc/systemd/system/caddy.service.d
+cp /opt/multibot2/deploy/oracle/caddy-override.conf /etc/systemd/system/caddy.service.d/override.conf
 chmod +x /opt/multibot2/deploy/oracle/duckdns-update.sh
 cp /opt/multibot2/deploy/oracle/duckdns-update.service /etc/systemd/system/duckdns-update.service
 cp /opt/multibot2/deploy/oracle/duckdns-update.timer /etc/systemd/system/duckdns-update.timer

@@ -58,8 +58,8 @@ def test_read_only_backtest_does_not_require_runtime_leader(monkeypatch):
             return "5m", period
 
     class Registry:
-        def get(self, key):
-            assert key == "engulfing_66_sma_5m"
+        def get(self, strategy_id):
+            assert strategy_id == "engulfing_66_sma_5m"
             return Strategy()
 
     metrics = SimpleNamespace(
