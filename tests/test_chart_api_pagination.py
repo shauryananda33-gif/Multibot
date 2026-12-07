@@ -1,0 +1,140 @@
+import io
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import duckdb
+
+import main
+from config import DATA_DIR
+from nse_data.catalog import get_data_audit_summary, query_chart_candles
+
+
+def _make_chart_fixture(tmp_path: Path) -> tuple[str, str]:
+    fdir = tmp_path / "fno"
+    (fdir / "index").mkdir(parents=True)
+    (fdir / "options" / "NIFTY").mkdir(parents=True)
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    # 16 days * 375 mins = 6000 bars for 5000+ cursor test
+    con.execute(
+        f"""
+        COPY (
+            SELECT
+                (TIMESTAMP '2026-06-01 09:15:00+05:30' + INTERVAL (d) DAY + INTERVAL (m) MINUTE) AS timestamp,
+                24000.0 + d AS open, 24010.0 + d AS high, 23990.0 + d AS low, 24005.0 + d AS close,
+                0::BIGINT AS volume,
+                STRFTIME(TIMESTAMP '2026-06-01 09:15:00+05:30' + INTERVAL (d) DAY, '%Y-%m-%d') AS trading_day,
+                'NIFTY' AS symbol
+            FROM range(0, 16) td(d), range(0, 375) tm(m)
+        ) TO '{fdir / "index" / "NIFTY.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.execute(
+        f"""
+        COPY (
+            SELECT
+                TIMESTAMP '2026-07-02 09:15:00+05:30' + INTERVAL (m) MINUTE AS timestamp,
+                120.0 AS open, 125.0 AS high, 115.0 AS low, 122.0 AS close,
+                500::BIGINT AS volume, 10000::BIGINT AS open_interest,
+                '2026-07-02' AS trading_day, 'NIFTY' AS symbol,
+                25000::INTEGER AS strike, 'CE' AS option_type, '2026-07-07' AS expiry
+            FROM range(0, 60) tm(m)
+        ) TO '{fdir / "options" / "NIFTY" / "2026-07-07.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.close()
+    return str(fdir), str(tmp_path / "cat.duckdb")
+
+
+def test_spot_and_option_chart_queries_and_ist_session_alignment(tmp_path):
+    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
+    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    spot_1h = query_chart_candles(symbol="NIFTY", instrument_type="spot", tf="1h", limit=15, fno_dir=fno_dir, catalog_path=cat_path)
+    assert spot_1h["ok"] is True
+    assert spot_1h["provenance"]["licence"] == "CC-BY-NC-4.0"
+    assert spot_1h["provenance"]["usage_tier"] == "NON_COMMERCIAL_RESTRICTED"
+    assert spot_1h["provenance"]["is_current_dataset"] is False
+    for c in spot_1h["candles"]:
+        hm = datetime.fromtimestamp(c["time"], tz=ist).strftime("%H:%M")
+        assert hm in ("09:15", "10:15", "11:15", "12:15", "13:15", "14:15", "15:15"), f"Bad 1h IST bar: {hm}"
+
+    opt_5m = query_chart_candles(
+        symbol="NIFTY", instrument_type="option", expiry="2026-07-07", strike=25000, option_type="CE", tf="5m", limit=50,
+        fno_dir=fno_dir, catalog_path=cat_path,
+    )
+    assert opt_5m["ok"] is True
+    assert opt_5m["instrument_type"] == "option"
+    assert opt_5m["count"] > 0
+
+
+def test_5000_plus_bar_deterministic_cursor_pagination(tmp_path):
+    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
+    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+
+    total = 0
+    cursor = None
+    all_times = []
+    for _ in range(12):
+        page = query_chart_candles(symbol="NIFTY", instrument_type="spot", tf="1m", before_ts=cursor, limit=500, fno_dir=fno_dir, catalog_path=cat_path)
+        bars = page["candles"]
+        assert len(bars) > 0
+        times = [b["time"] for b in bars]
+        assert times == sorted(times)
+        if cursor is not None:
+            assert times[-1] < cursor
+        all_times = times + all_times
+        total += len(bars)
+        cursor = page["next_cursor"]
+        if not page["has_more"]:
+            break
+    assert total >= 5000
+    assert len(all_times) == len(set(all_times))
+
+
+def test_data_audit_reports_non_commercial_and_jul_aug_2026_end(tmp_path):
+    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
+    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+
+    audit = get_data_audit_summary(fno_dir=fno_dir, catalog_path=cat_path)
+    assert audit["provenance"]["licence"] == "CC-BY-NC-4.0"
+    assert audit["provenance"]["usage_tier"] == "NON_COMMERCIAL_RESTRICTED"
+    assert audit["futures"]["available"] is False
+    assert audit["spot"]["NIFTY"]["max_day"] <= "2026-08-31"
+
+
+def test_chart_and_jobs_http_auth_guards(monkeypatch):
+    app = main.build_app()
+    captured = {}
+
+    def start(status, headers):
+        captured["status"] = status
+
+    # 1. Cross-origin GET /api/chart/candles -> 403
+    env_x = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=5m",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "HTTP_ORIGIN": "https://evil.example.com",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body_x = json.loads(b"".join(app(env_x, start)))
+    assert captured["status"].startswith("403")
+    assert body_x["code"] == "CROSS_ORIGIN"
+
+    # 2. POST /api/fno/jobs without ADMIN_API_TOKEN -> 401
+    monkeypatch.setenv("ADMIN_API_TOKEN", "secret-test-token")
+    env_j = {
+        "PATH_INFO": "/api/fno/jobs",
+        "QUERY_STRING": "",
+        "REQUEST_METHOD": "POST",
+        "HTTP_HOST": "localhost:10000",
+        "CONTENT_LENGTH": "2",
+        "wsgi.input": io.BytesIO(b"{}"),
+    }
+    body_j = json.loads(b"".join(app(env_j, start)))
+    assert captured["status"].startswith("401")
+    assert body_j["code"] == "UNAUTHORIZED"

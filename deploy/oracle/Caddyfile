@@ -1,5 +1,5 @@
 {$DUCKDNS_DOMAIN} {
-	reverse_proxy 127.0.0.1:8000
+	reverse_proxy {$MULTIBOT_UPSTREAM:127.0.0.1:10000}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

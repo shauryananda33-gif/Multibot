@@ -49,3 +49,5 @@ data/builder_strategies.json
 data/py_strategies/
 *.pem
 *.key
+data/*.duckdb*
+data/fno_jobs.db*

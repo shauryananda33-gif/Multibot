@@ -912,6 +912,12 @@ async function initBuilder() {
     const allTpl = [...(d.prebuilt || []), ...(d.saved || [])];
     renderBldTemplates(allTpl);
     if (allTpl.length) selectBldTemplate(allTpl[0]);
+    if (window.renderNseChartTerminal && document.getElementById("bldExpWrap")) {
+      window.renderNseChartTerminal({
+        wrapId: "bldExpWrap", metaId: "bldExpMeta", toolsId: "bldExpTools", whyId: "bldExpWhy",
+        symbol: $("bldSymbol") ? $("bldSymbol").value : "NIFTY",
+      });
+    }
     const syncDates = () => {
       const info = d.indices?.[$("bldSymbol")?.value];
       if (!info) return;
@@ -1090,7 +1096,24 @@ async function runBuilderTest() {
       <div class="bt-box"><div class="sec-head"><b>Executed F&amp;O Legs</b><small>${(res.trades||[]).length} shown</small></div><div class="bt-scroll">${trRows}</div></div>`;
     $("bldResults").hidden = false;
 
-    if ((res.candles || []).length) {
+    const prov = res.provenance || {};
+    const cov = res.coverage_report || {};
+    const rejCount = (res.rejected_structures || []).length;
+    const setCount = (res.settlements || []).length;
+    if (prov.licence) {
+      $("bldStatus").textContent += ` · ${prov.licence} (${prov.usage_tier || "NON_COMMERCIAL_RESTRICTED"}) · ${setCount} settlements · ${rejCount} atomic skips`;
+    }
+    if (document.getElementById("bldTradeWhy") && cov.dataset_note) {
+      document.getElementById("bldTradeWhy").textContent = `${cov.dataset_note} Spot volume filter disabled.`;
+    }
+    if (window.renderNseChartTerminal) {
+      window.renderNseChartTerminal({
+        wrapId: "bldTvWrap", metaId: "bldTvMeta", toolsId: "bldTvTools", whyId: "bldTradeWhy",
+        symbol: res.symbol || "NIFTY",
+        trades: res.trades || [],
+        initialCandles: res.candles || [],
+      });
+    } else if ((res.candles || []).length) {
       renderTvProChart({
         wrapId: "bldTvWrap", metaId: "bldTvMeta", toolsId: "bldTvTools", whyId: "bldTradeWhy",
         rawCandles: res.candles, trades: res.trades || [],

@@ -1,0 +1,624 @@
+"""DuckDB + Parquet catalog for NSE/BSE index spot and options 1m historical data.
+
+Strictly bounded memory (1536MB limit, 1 thread) for 6 GB ARM64 Oracle VM.
+Never modifies original Parquet files. Preserves CC-BY-NC-4.0 attribution.
+"""
+from __future__ import annotations
+
+import glob
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from config import DATA_DIR
+
+SUPPORTED_SYMBOLS: tuple[str, ...] = ("NIFTY", "BANKNIFTY", "SENSEX")
+
+DATASET_PROVENANCE: dict[str, Any] = {
+    "source": "thetrademarkk/india-index-options-1m",
+    "licence": "CC-BY-NC-4.0",
+    "usage_tier": "NON_COMMERCIAL_RESTRICTED",
+    "commercial_clearance_required": True,
+    "attribution": "thetrademarkk/india-index-options-1m (CC-BY-NC-4.0)",
+    "is_current_dataset": False,
+    "note": (
+        "Historical research dataset ends Jul/Aug 2026 (non-current). "
+        "Private research and engineering validation only; separate licence "
+        "clearance is required before commercial customer-facing operation."
+    ),
+}
+
+TIMEFRAME_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "3m": 180,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "1d": 86400,
+    "1w": 604800,
+}
+
+_VALID_OHLC_EXPR = (
+    "open IS NOT NULL AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL "
+    "AND open > 0 AND close > 0 AND high >= low "
+    "AND high >= open AND high >= close AND low <= open AND low <= close"
+)
+
+_INVALID_REASON_EXPR = (
+    "CASE "
+    "WHEN open IS NULL OR high IS NULL OR low IS NULL OR close IS NULL THEN 'NULL_OHLC' "
+    "WHEN close <= 0 OR open <= 0 THEN 'NON_POSITIVE_PRICE' "
+    "WHEN high < low THEN 'HIGH_LT_LOW' "
+    "WHEN high < open OR high < close THEN 'HIGH_LT_OPEN_CLOSE' "
+    "WHEN low > open OR low > close THEN 'LOW_GT_OPEN_CLOSE' "
+    "ELSE 'OTHER_INVALID' END"
+)
+
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Z0-9_-]{2,20}$")
+_SAFE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def default_fno_dir() -> Path:
+    return Path(os.getenv("MULTIBOT_FNO_DIR") or (DATA_DIR / "fno"))
+
+
+def default_catalog_path() -> Path:
+    return Path(os.getenv("MULTIBOT_FNO_CATALOG") or (DATA_DIR / "fno_catalog.duckdb"))
+
+
+def open_duckdb(path: str | Path = ":memory:", *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open a DuckDB connection constrained for a 6 GB RAM / 1 vCPU VM."""
+    tmp_dir = "/tmp/multibot_duckdb_tmp"
+    os.makedirs(tmp_dir, exist_ok=True)
+    con = duckdb.connect(str(path), read_only=read_only)
+    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute("SET memory_limit = '1536MB'")
+    con.execute("SET threads = 1")
+    con.execute(f"SET temp_directory = '{tmp_dir}'")
+    con.execute("SET max_temp_directory_size = '4GB'")
+    return con
+
+
+def _init_schema(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dataset_provenance (
+            key VARCHAR PRIMARY KEY,
+            val VARCHAR NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS spot_manifest (
+            symbol VARCHAR PRIMARY KEY,
+            file_path VARCHAR NOT NULL,
+            file_size_bytes BIGINT NOT NULL,
+            row_count BIGINT NOT NULL,
+            min_trading_day VARCHAR NOT NULL,
+            max_trading_day VARCHAR NOT NULL,
+            trading_days BIGINT NOT NULL,
+            invalid_ohlc_count BIGINT NOT NULL,
+            zero_vol_count BIGINT NOT NULL,
+            pos_vol_count BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS expiry_manifest (
+            symbol VARCHAR NOT NULL,
+            expiry VARCHAR NOT NULL,
+            file_path VARCHAR NOT NULL,
+            file_size_bytes BIGINT NOT NULL,
+            row_count BIGINT NOT NULL,
+            min_trading_day VARCHAR NOT NULL,
+            max_trading_day VARCHAR NOT NULL,
+            min_strike INTEGER NOT NULL,
+            max_strike INTEGER NOT NULL,
+            invalid_ohlc_count BIGINT NOT NULL,
+            missing_vol_count BIGINT NOT NULL,
+            zero_vol_count BIGINT NOT NULL,
+            pos_vol_count BIGINT NOT NULL,
+            missing_oi_count BIGINT NOT NULL,
+            zero_oi_count BIGINT NOT NULL,
+            pos_oi_count BIGINT NOT NULL,
+            PRIMARY KEY (symbol, expiry)
+        );
+        CREATE TABLE IF NOT EXISTS quarantine_audit (
+            symbol VARCHAR NOT NULL,
+            expiry VARCHAR NOT NULL,
+            ts_ist VARCHAR NOT NULL,
+            strike INTEGER,
+            option_type VARCHAR,
+            open_px DOUBLE,
+            high_px DOUBLE,
+            low_px DOUBLE,
+            close_px DOUBLE,
+            invalid_reason VARCHAR NOT NULL
+        );
+        """
+    )
+
+
+def build_or_refresh_catalog(
+    fno_dir: str | Path | None = None,
+    catalog_path: str | Path | None = None,
+    *,
+    force: bool = False,
+) -> Path:
+    """Build or refresh metadata-only DuckDB catalog one Parquet file at a time."""
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+    cpath = Path(catalog_path) if catalog_path else default_catalog_path()
+    cpath.parent.mkdir(parents=True, exist_ok=True)
+
+    if cpath.exists() and not force:
+        return cpath
+
+    tmp_cpath = cpath.with_suffix(".duckdb.tmp")
+    if tmp_cpath.exists():
+        tmp_cpath.unlink()
+
+    con = open_duckdb(tmp_cpath, read_only=False)
+    try:
+        _init_schema(con)
+        for k, v in DATASET_PROVENANCE.items():
+            con.execute("INSERT OR REPLACE INTO dataset_provenance VALUES (?, ?)", [str(k), str(v)])
+
+        # 1. Spot index files
+        for sym in SUPPORTED_SYMBOLS:
+            sp = fdir / "index" / f"{sym}.parquet"
+            if not sp.exists():
+                continue
+            sz = sp.stat().st_size
+            sp_sql = str(sp).replace("'", "''")
+            row = con.execute(
+                f"""
+                SELECT
+                    COUNT(*)::BIGINT,
+                    COALESCE(MIN(CAST(trading_day AS VARCHAR)), ''),
+                    COALESCE(MAX(CAST(trading_day AS VARCHAR)), ''),
+                    COUNT(DISTINCT trading_day)::BIGINT,
+                    SUM(CASE WHEN NOT ({_VALID_OHLC_EXPR}) THEN 1 ELSE 0 END)::BIGINT,
+                    SUM(CASE WHEN COALESCE(volume, 0) <= 0 THEN 1 ELSE 0 END)::BIGINT,
+                    SUM(CASE WHEN COALESCE(volume, 0) > 0 THEN 1 ELSE 0 END)::BIGINT
+                FROM read_parquet('{sp_sql}')
+                """
+            ).fetchone()
+            con.execute(
+                "INSERT OR REPLACE INTO spot_manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [sym, str(sp), sz, *row],
+            )
+            if row[4] and row[4] > 0:
+                con.execute(
+                    f"""
+                    INSERT INTO quarantine_audit
+                    SELECT ?, 'SPOT', CAST(timestamp AS VARCHAR), NULL, NULL,
+                           open, high, low, close, {_INVALID_REASON_EXPR}
+                    FROM read_parquet('{sp_sql}')
+                    WHERE NOT ({_VALID_OHLC_EXPR})
+                    """,
+                    [sym],
+                )
+
+        # 2. Option expiry files (processed one file at a time -> minimal RAM)
+        for sym in SUPPORTED_SYMBOLS:
+            opt_files = sorted(glob.glob(str(fdir / "options" / sym / "*.parquet")))
+            for fp in opt_files:
+                ed = Path(fp).stem
+                sz = os.path.getsize(fp)
+                fp_sql = fp.replace("'", "''")
+                row = con.execute(
+                    f"""
+                    SELECT
+                        COUNT(*)::BIGINT,
+                        COALESCE(MIN(CAST(trading_day AS VARCHAR)), ''),
+                        COALESCE(MAX(CAST(trading_day AS VARCHAR)), ''),
+                        COALESCE(MIN(CAST(strike AS INTEGER)), 0),
+                        COALESCE(MAX(CAST(strike AS INTEGER)), 0),
+                        SUM(CASE WHEN NOT ({_VALID_OHLC_EXPR}) THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN volume IS NULL THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN volume IS NOT NULL AND volume <= 0 THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN volume IS NOT NULL AND volume > 0 THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN open_interest IS NULL THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN open_interest IS NOT NULL AND open_interest <= 0 THEN 1 ELSE 0 END)::BIGINT,
+                        SUM(CASE WHEN open_interest IS NOT NULL AND open_interest > 0 THEN 1 ELSE 0 END)::BIGINT
+                    FROM read_parquet('{fp_sql}')
+                    """
+                ).fetchone()
+                con.execute(
+                    "INSERT OR REPLACE INTO expiry_manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [sym, ed, fp, sz, *row],
+                )
+                if row[5] and row[5] > 0:
+                    con.execute(
+                        f"""
+                        INSERT INTO quarantine_audit
+                        SELECT ?, ?, CAST(timestamp AS VARCHAR), CAST(strike AS INTEGER),
+                               CAST(option_type AS VARCHAR), open, high, low, close, {_INVALID_REASON_EXPR}
+                        FROM read_parquet('{fp_sql}')
+                        WHERE NOT ({_VALID_OHLC_EXPR})
+                        """,
+                        [sym, ed],
+                    )
+    finally:
+        con.close()
+
+    os.replace(tmp_cpath, cpath)
+    return cpath
+
+
+def _ensure_catalog(fno_dir: str | Path | None = None, catalog_path: str | Path | None = None) -> Path:
+    cpath = Path(catalog_path) if catalog_path else default_catalog_path()
+    if not cpath.exists():
+        return build_or_refresh_catalog(fno_dir=fno_dir, catalog_path=cpath, force=False)
+    return cpath
+
+
+def get_data_audit_summary(
+    fno_dir: str | Path | None = None,
+    catalog_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return full provenance, coverage, quality, and dated-futures availability."""
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+    cpath = _ensure_catalog(fdir, catalog_path)
+    con = open_duckdb(cpath, read_only=True)
+    try:
+        spot_rows = con.execute(
+            "SELECT symbol, file_size_bytes, row_count, min_trading_day, max_trading_day, "
+            "trading_days, invalid_ohlc_count, zero_vol_count, pos_vol_count "
+            "FROM spot_manifest ORDER BY symbol"
+        ).fetchall()
+        opt_rows = con.execute(
+            "SELECT symbol, COUNT(*), SUM(file_size_bytes), SUM(row_count), "
+            "MIN(expiry), MAX(expiry), MIN(min_trading_day), MAX(max_trading_day), "
+            "MIN(min_strike), MAX(max_strike), SUM(invalid_ohlc_count), "
+            "SUM(missing_vol_count), SUM(zero_vol_count), SUM(pos_vol_count), "
+            "SUM(missing_oi_count), SUM(zero_oi_count), SUM(pos_oi_count) "
+            "FROM expiry_manifest GROUP BY symbol ORDER BY symbol"
+        ).fetchall()
+        q_rows = con.execute(
+            "SELECT symbol, invalid_reason, COUNT(*) FROM quarantine_audit GROUP BY symbol, invalid_reason ORDER BY symbol, invalid_reason"
+        ).fetchall()
+    finally:
+        con.close()
+
+    fut_files = sorted(glob.glob(str(fdir / "futures" / "*" / "*.parquet")))
+    return {
+        "ok": True,
+        "provenance": dict(DATASET_PROVENANCE),
+        "spot": {
+            r[0]: {
+                "size_mb": round(r[1] / (1024 * 1024), 2),
+                "rows": int(r[2]),
+                "min_day": r[3],
+                "max_day": r[4],
+                "trading_days": int(r[5]),
+                "invalid_ohlc": int(r[6]),
+                "volume_zero_or_unavailable": int(r[7]),
+                "volume_positive": int(r[8]),
+                "note": "Index spot carries 0 volume; never filter spot liquidity by volume.",
+            }
+            for r in spot_rows
+        },
+        "options": {
+            r[0]: {
+                "files": int(r[1]),
+                "size_mb": round(r[2] / (1024 * 1024), 2),
+                "rows": int(r[3]),
+                "min_expiry": r[4],
+                "max_expiry": r[5],
+                "min_day": r[6],
+                "max_day": r[7],
+                "min_strike": int(r[8]),
+                "max_strike": int(r[9]),
+                "invalid_ohlc": int(r[10]),
+                "volume_states": {"missing": int(r[11]), "zero": int(r[12]), "positive": int(r[13])},
+                "oi_states": {"missing": int(r[14]), "zero": int(r[15]), "positive": int(r[16])},
+            }
+            for r in opt_rows
+        },
+        "futures": {
+            "available": len(fut_files) > 0,
+            "files": len(fut_files),
+            "message": None if fut_files else "Dated historical futures dataset unavailable under data/fno/futures/.",
+        },
+        "quarantine_by_reason": [
+            {"symbol": r[0], "reason": r[1], "count": int(r[2])} for r in q_rows
+        ],
+        "catalog_size_mb": round(cpath.stat().st_size / (1024 * 1024), 2),
+    }
+
+
+def list_option_contracts(
+    symbol: str,
+    *,
+    fno_dir: str | Path | None = None,
+    catalog_path: str | Path | None = None,
+) -> dict[str, Any]:
+    sym = symbol.strip().upper()
+    if not _SAFE_SYMBOL_RE.match(sym) or sym not in SUPPORTED_SYMBOLS:
+        raise ValueError(f"Unsupported symbol: {symbol}")
+    cpath = _ensure_catalog(fno_dir, catalog_path)
+    con = open_duckdb(cpath, read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT expiry, min_trading_day, max_trading_day, min_strike, max_strike, row_count "
+            "FROM expiry_manifest WHERE symbol = ? ORDER BY expiry DESC",
+            [sym],
+        ).fetchall()
+    finally:
+        con.close()
+    return {
+        "ok": True,
+        "symbol": sym,
+        "expiries": [
+            {
+                "expiry": r[0],
+                "min_day": r[1],
+                "max_day": r[2],
+                "min_strike": int(r[3]),
+                "max_strike": int(r[4]),
+                "rows": int(r[5]),
+            }
+            for r in rows
+        ],
+    }
+
+
+def query_chart_candles(
+    *,
+    symbol: str,
+    instrument_type: str = "spot",
+    tf: str = "5m",
+    before_ts: int | None = None,
+    limit: int = 500,
+    expiry: str | None = None,
+    strike: int | None = None,
+    option_type: str | None = None,
+    fno_dir: str | Path | None = None,
+    catalog_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Query NSE 09:15 IST-aligned OHLCV+OI candles with deterministic cursor pagination."""
+    sym = symbol.strip().upper()
+    if sym not in SUPPORTED_SYMBOLS:
+        raise ValueError(f"Unsupported symbol: {symbol}")
+    itype = instrument_type.strip().lower()
+    if itype not in ("spot", "option"):
+        raise ValueError(f"Unsupported instrument_type: {instrument_type}")
+    tf_key = tf.strip().lower()
+    if tf_key not in TIMEFRAME_SECONDS:
+        raise ValueError(f"Unsupported timeframe: {tf}")
+
+    tf_sec = TIMEFRAME_SECONDS[tf_key]
+    lim = max(1, min(int(limit), 1000))
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+
+    if itype == "spot":
+        parquet_path = fdir / "index" / f"{sym}.parquet"
+        if not parquet_path.exists():
+            raise FileNotFoundError(f"Spot Parquet missing for {sym}")
+        where_extra = ""
+        params: list[Any] = []
+    else:
+        if not expiry or not _SAFE_DATE_RE.match(expiry.strip()):
+            raise ValueError("Valid expiry YYYY-MM-DD required for option chart")
+        if strike is None or int(strike) <= 0:
+            raise ValueError("Positive strike required for option chart")
+        otype = (option_type or "").strip().upper()
+        if otype not in ("CE", "PE"):
+            raise ValueError("option_type must be CE or PE")
+        parquet_path = fdir / "options" / sym / f"{expiry.strip()}.parquet"
+        if not parquet_path.exists():
+            raise FileNotFoundError(f"Option Parquet missing for {sym} {expiry}")
+        where_extra = " AND strike = ? AND option_type = ?"
+        params = [int(strike), otype]
+
+    pq_sql = str(parquet_path).replace("'", "''")
+    oi_select = "CAST(LAST(open_interest ORDER BY timestamp) AS BIGINT)" if itype == "option" else "NULL::BIGINT"
+
+    if tf_key == "1d":
+        bucket_expr = "CAST(EPOCH(CAST(CAST(trading_day AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
+    elif tf_key == "1w":
+        bucket_expr = "CAST(EPOCH(CAST(CAST(DATE_TRUNC('week', CAST(trading_day AS DATE)) AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
+    else:
+        # Anchor every intraday bucket to that trading_day's NSE 09:15:00+05:30 open.
+        # 1h bars start strictly at 09:15, 10:15, 11:15, 12:15, 13:15, 14:15, 15:15.
+        day_open = "CAST(EPOCH(CAST(CAST(trading_day AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
+        ts_sec = "CAST(EPOCH(timestamp) AS BIGINT)"
+        bucket_expr = f"({day_open} + FLOOR(GREATEST(0, {ts_sec} - {day_open}) / {tf_sec})::BIGINT * {tf_sec})"
+
+    cursor_clause = "WHERE bucket_ts < ?" if before_ts is not None else ""
+    all_params = list(params)
+    if before_ts is not None:
+        all_params.append(int(before_ts))
+    all_params.append(lim + 1)
+
+    sql = f"""
+        WITH agg AS (
+            SELECT
+                {bucket_expr} AS bucket_ts,
+                FIRST(open ORDER BY timestamp) AS open_px,
+                MAX(high) AS high_px,
+                MIN(low) AS low_px,
+                LAST(close ORDER BY timestamp) AS close_px,
+                SUM(COALESCE(volume, 0))::BIGINT AS vol_sum,
+                {oi_select} AS oi_last
+            FROM read_parquet('{pq_sql}')
+            WHERE ({_VALID_OHLC_EXPR}){where_extra}
+            GROUP BY 1
+        )
+        SELECT bucket_ts, open_px, high_px, low_px, close_px, vol_sum, oi_last
+        FROM agg
+        {cursor_clause}
+        ORDER BY bucket_ts DESC
+        LIMIT ?
+    """
+
+    con = open_duckdb(":memory:", read_only=False)
+    try:
+        rows = con.execute(sql, all_params).fetchall()
+    finally:
+        con.close()
+
+    has_more = len(rows) > lim
+    sliced = rows[:lim]
+    sliced.reverse()  # ascending chronological order
+
+    candles = [
+        {
+            "time": int(r[0]),
+            "open": round(float(r[1]), 2),
+            "high": round(float(r[2]), 2),
+            "low": round(float(r[3]), 2),
+            "close": round(float(r[4]), 2),
+            "volume": int(r[5]),
+            "open_interest": int(r[6]) if r[6] is not None else None,
+        }
+        for r in sliced
+    ]
+    next_cursor = candles[0]["time"] if (has_more and candles) else None
+
+    return {
+        "ok": True,
+        "symbol": sym,
+        "instrument_type": itype,
+        "expiry": expiry.strip() if itype == "option" and expiry else None,
+        "strike": int(strike) if itype == "option" and strike is not None else None,
+        "option_type": (option_type or "").strip().upper() if itype == "option" else None,
+        "tf": tf_key,
+        "candles": candles,
+        "count": len(candles),
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "session_anchor": "09:15:00+05:30",
+        "provenance": dict(DATASET_PROVENANCE),
+    }
+
+
+def get_expiry_settlement_spot(
+    symbol: str,
+    expiry_date: str,
+    *,
+    fno_dir: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Resolve official expiry-day underlying index closing value from spot Parquet."""
+    sym = symbol.strip().upper()
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+    sp = fdir / "index" / f"{sym}.parquet"
+    if not sp.exists():
+        return None
+    sp_sql = str(sp).replace("'", "''")
+    con = open_duckdb(":memory:", read_only=False)
+    try:
+        row = con.execute(
+            f"""
+            SELECT close, CAST(timestamp AS VARCHAR), trading_day
+            FROM read_parquet('{sp_sql}')
+            WHERE CAST(trading_day AS VARCHAR) = ? AND ({_VALID_OHLC_EXPR})
+            ORDER BY timestamp DESC
+            LIMIT 1
+            """,
+            [expiry_date],
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    return {
+        "settlement_price": float(row[0]),
+        "settlement_ts": str(row[1]),
+        "trading_day": str(row[2]),
+        "source": f"index/{sym}.parquet",
+    }
+
+
+def load_spot_bars(
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    *,
+    fno_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Stream valid 1m index spot bars for [start_date, end_date]."""
+    sym = symbol.strip().upper()
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+    sp = fdir / "index" / f"{sym}.parquet"
+    if not sp.exists():
+        return []
+    sp_sql = str(sp).replace("'", "''")
+    con = open_duckdb(":memory:", read_only=False)
+    try:
+        rows = con.execute(
+            f"""
+            SELECT CAST(EPOCH(timestamp) AS BIGINT) AS ts_sec,
+                   CAST(trading_day AS VARCHAR) AS day,
+                   STRFTIME(timestamp, '%H:%M') AS hm,
+                   open, high, low, close
+            FROM read_parquet('{sp_sql}')
+            WHERE CAST(trading_day AS VARCHAR) BETWEEN ? AND ?
+              AND ({_VALID_OHLC_EXPR})
+            ORDER BY timestamp ASC
+            """,
+            [start_date, end_date],
+        ).fetchall()
+    finally:
+        con.close()
+    return [
+        {"ts": int(r[0]), "day": r[1], "hm": r[2], "open": float(r[3]), "high": float(r[4]), "low": float(r[5]), "close": float(r[6])}
+        for r in rows
+    ]
+
+
+def load_day_option_bars(
+    symbol: str,
+    expiry_date: str,
+    trading_day: str,
+    strikes: list[int] | None = None,
+    *,
+    fno_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Stream valid 1m option bars for one (symbol, expiry, trading_day) chunk."""
+    sym = symbol.strip().upper()
+    fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+    op = fdir / "options" / sym / f"{expiry_date}.parquet"
+    if not op.exists():
+        return []
+    op_sql = str(op).replace("'", "''")
+    strike_clause = ""
+    params: list[Any] = [trading_day]
+    if strikes:
+        uniq = sorted({int(s) for s in strikes})
+        placeholders = ",".join("?" for _ in uniq)
+        strike_clause = f" AND strike IN ({placeholders})"
+        params.extend(uniq)
+    con = open_duckdb(":memory:", read_only=False)
+    try:
+        rows = con.execute(
+            f"""
+            SELECT CAST(EPOCH(timestamp) AS BIGINT) AS ts_sec,
+                   STRFTIME(timestamp, '%H:%M') AS hm,
+                   CAST(strike AS INTEGER) AS strike,
+                   CAST(option_type AS VARCHAR) AS option_type,
+                   open, high, low, close,
+                   volume, open_interest
+            FROM read_parquet('{op_sql}')
+            WHERE CAST(trading_day AS VARCHAR) = ?
+              AND ({_VALID_OHLC_EXPR}){strike_clause}
+            ORDER BY timestamp ASC
+            """,
+            params,
+        ).fetchall()
+    finally:
+        con.close()
+    return [
+        {
+            "ts": int(r[0]),
+            "hm": r[1],
+            "strike": int(r[2]),
+            "option_type": r[3],
+            "open": float(r[4]),
+            "high": float(r[5]),
+            "low": float(r[6]),
+            "close": float(r[7]),
+            "volume": int(r[8]) if r[8] is not None else None,
+            "open_interest": int(r[9]) if r[9] is not None else None,
+        }
+        for r in rows
+    ]

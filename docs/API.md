@@ -777,3 +777,9 @@ liveness/keepalive endpoint, not a database-readiness probe.
 - `static/manifest.webmanifest`
 - `static/sw.js`
 - `static/app-icon.svg`
+- `/chart_terminal.js`: NSE spot & option contract chart workstation with cursor pagination, replay, and local drawings.
+- `static/chart_terminal.js`
+- `GET /api/chart/candles`: Same-origin read-only NSE `09:15 IST`-aligned spot & option contract candles (`before_ts` cursor, `limit <= 1000`).
+- `GET /api/fno/data-audit`: Same-origin read-only DuckDB/Parquet dataset provenance (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`), coverage, and quality audit.
+- `GET /api/fno/contracts`: Same-origin read-only expiry manifest lookup by symbol.
+- `POST /api/fno/jobs` & `DELETE /api/fno/jobs/<id>`: Admin-guarded (`ADMIN_API_TOKEN`) bounded background F&O backtest job submission & cancellation.

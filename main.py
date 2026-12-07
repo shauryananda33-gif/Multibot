@@ -1051,7 +1051,12 @@ def _config_endpoint_guard(env,start):
         return _json_response(start,{"ok":False,"error":"Cross-origin requests to the dashboard API are not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden",env=env)
     return None
 def build_app():
-    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml")}
+    try:
+        from nse_engine.jobs import mark_stale_jobs_on_startup
+        mark_stale_jobs_on_startup()
+    except Exception:
+        pass
+    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml")}
     def app(env,start):
         path=env.get("PATH_INFO","/"); query=parse.parse_qs(env.get("QUERY_STRING",""))
         if path=="/ping":
@@ -1170,14 +1175,80 @@ def build_app():
             if guard is not None: return guard
             try:
                 import fno_builder
+                from nse_engine.futures import DataUnavailableError
                 clen=int(env.get("CONTENT_LENGTH") or 0)
                 raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
                 payload=json.loads(raw.decode("utf-8"))
                 out=fno_builder.run_builder_backtest(payload) if path=="/api/builder/run" else {"ok":True,"saved":fno_builder.save_custom_strategy(payload)}
                 return _json_response(start,out,env=env)
+            except DataUnavailableError as exc:
+                return _json_response(start,{"ok":False,"code":"DATA_UNAVAILABLE","error":str(exc)},"422 Unprocessable Entity",env=env)
             except Exception as exc:
                 logger.exception("Builder request failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+        if path=="/api/chart/candles":
+            guard=_config_endpoint_guard(env,start)
+            if guard is not None: return guard
+            try:
+                from nse_data.catalog import query_chart_candles
+                sym=query.get("symbol",["NIFTY"])[0]
+                itype=query.get("instrument_type",["spot"])[0]
+                tf=query.get("tf",["5m"])[0]
+                before_raw=query.get("before_ts",[None])[0]
+                before_ts=int(before_raw) if before_raw not in (None,"") else None
+                limit=int(query.get("limit",["500"])[0])
+                expiry=query.get("expiry",[None])[0]
+                strike_raw=query.get("strike",[None])[0]
+                strike=int(strike_raw) if strike_raw not in (None,"") else None
+                otype=query.get("option_type",[None])[0]
+                out=query_chart_candles(symbol=sym,instrument_type=itype,tf=tf,before_ts=before_ts,limit=limit,expiry=expiry,strike=strike,option_type=otype)
+                return _json_response(start,out,env=env)
+            except FileNotFoundError as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"404 Not Found",env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+        if path=="/api/fno/data-audit":
+            guard=_config_endpoint_guard(env,start)
+            if guard is not None: return guard
+            try:
+                from nse_data.catalog import get_data_audit_summary
+                return _json_response(start,get_data_audit_summary(),env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
+        if path=="/api/fno/contracts":
+            guard=_config_endpoint_guard(env,start)
+            if guard is not None: return guard
+            try:
+                from nse_data.catalog import list_option_contracts
+                sym=query.get("symbol",["NIFTY"])[0]
+                return _json_response(start,list_option_contracts(sym),env=env)
+            except Exception as exc:
+                return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+        if path=="/api/fno/jobs" or path.startswith("/api/fno/jobs/"):
+            method=env.get("REQUEST_METHOD","GET").upper()
+            from nse_engine.jobs import cancel_fno_job, get_fno_job, submit_fno_job
+            if method=="POST" and path=="/api/fno/jobs":
+                guard=_admin_api_guard(env,start)
+                if guard is not None: return guard
+                try:
+                    clen=int(env.get("CONTENT_LENGTH") or 0)
+                    raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
+                    payload=json.loads(raw.decode("utf-8"))
+                    return _json_response(start,submit_fno_job(payload),"202 Accepted",env=env)
+                except Exception as exc:
+                    return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+            if path.startswith("/api/fno/jobs/"):
+                job_id=path.split("/api/fno/jobs/",1)[1].strip("/")
+                if method=="DELETE":
+                    guard=_admin_api_guard(env,start)
+                    if guard is not None: return guard
+                    return _json_response(start,cancel_fno_job(job_id),env=env)
+                guard=_config_endpoint_guard(env,start)
+                if guard is not None: return guard
+                job=get_fno_job(job_id)
+                if job is None:
+                    return _json_response(start,{"ok":False,"error":"Job not found"},"404 Not Found",env=env)
+                return _json_response(start,job,env=env)
         if path=="/api/backtest/range":
             try:
                 ensure_runtime()
