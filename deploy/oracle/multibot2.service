@@ -1,0 +1,20 @@
+[Unit]
+Description=MULTIBOT2 Trading Bot & Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=multibot
+Group=multibot
+WorkingDirectory=/opt/multibot2
+EnvironmentFile=/opt/multibot2/.env
+ExecStart=/opt/multibot2/.venv/bin/python main.py
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+MemoryMax=4G
+
+[Install]
+WantedBy=multi-user.target

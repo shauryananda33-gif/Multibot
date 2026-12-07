@@ -457,20 +457,20 @@ def test_summaries_follow_the_live_subscriptions(channel_file, monkeypatch, tmp_
 # ---------------------------------------------------------------------------
 
 def test_the_dashboard_installs_as_an_app():
-    html = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
     assert 'rel="manifest"' in html
     assert 'href="/manifest.webmanifest"' in html
     assert 'src="notifications.js"' not in html  # legacy channel editor is not part of the v3.6 shell
-    app = (ROOT / "app.js").read_text(encoding="utf-8")
+    app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert "serviceWorker.register" in app
 
-    manifest = json.loads((ROOT / "manifest.webmanifest").read_text(encoding="utf-8"))
+    manifest = json.loads((ROOT / "static" / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert manifest["display"] == "standalone"
     assert manifest["start_url"] == "/dashboard"
     assert manifest["icons"], "an installable app needs at least one icon"
     for icon in manifest["icons"]:
-        assert (ROOT / icon["src"].lstrip("/")).is_file()
-    assert (ROOT / "sw.js").is_file()
+        assert (ROOT / "static" / icon["src"].lstrip("/")).is_file()
+    assert (ROOT / "static" / "sw.js").is_file()
 
 
 def test_the_server_serves_the_app_and_the_channel_api():
@@ -481,8 +481,8 @@ def test_the_server_serves_the_app_and_the_channel_api():
 
 def test_the_notifications_card_does_not_borrow_the_trading_save_hook():
     """app.js writes accounts/assets/routing as one document; a channel is not."""
-    html = (ROOT / "dashboard.html").read_text(encoding="utf-8")
-    app = (ROOT / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
+    app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert 'fetch("/api/notifications")' in app
     assert 'toolsNotify' in html and 'toolsNotify' in app
     assert 'fetch("/api/settings")' in app

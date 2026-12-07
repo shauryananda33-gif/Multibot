@@ -1,20 +1,32 @@
 """Shared plug-in strategy lifecycle: evaluate -> persist -> notify -> accept trade."""
 from __future__ import annotations
-from dataclasses import dataclass
-from threading import RLock
+
 import json
 import logging
+from dataclasses import dataclass
+from threading import RLock
+
 import pandas as pd
-from config import ACCOUNT_SIZES,EXTRA_ASSET_STRATEGIES,LIVE_ASSET_MAP,USD_TO_INR,account_names,assets_for_strategy,resolve_account
-from db import DatabaseError,DatabaseManager
+
+from config import (
+    ACCOUNT_SIZES,
+    EXTRA_ASSET_STRATEGIES,
+    LIVE_ASSET_MAP,
+    USD_TO_INR,
+    account_names,
+    assets_for_strategy,
+    resolve_account,
+)
+from db import DatabaseError, DatabaseManager
+from market_sessions import market_session_status
 from notification_service import NotificationService
 from signal_gate import SignalGate
-from signal_lifecycle import new_signal_id,signal_key
-from market_sessions import market_session_status
-from strategy_engine import StrategyEngine
+from signal_lifecycle import new_signal_id, signal_key
 from strategies.base import Signal
-from telegram import TelegramConfig,TelegramMessage,render_signal_message,signal_rejection_message
-from trading import AccountState,PaperTrade,TradePlan,can_open_trade,quantity_for_risk,register_trade
+from strategy_engine import StrategyEngine
+from telegram import TelegramMessage, render_signal_message
+from trading import AccountState, PaperTrade, TradePlan, can_open_trade, quantity_for_risk
+
 logger=logging.getLogger("multibot2.strategy_service")
 
 class RuntimeLeadershipError(RuntimeError):

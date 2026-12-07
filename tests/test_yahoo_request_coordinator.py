@@ -1,5 +1,6 @@
 from yahoo_request_coordinator import YahooRequestCoordinator
 
+
 def test_coordinator_runs_callbacks_with_zero_spacing():
     coordinator = YahooRequestCoordinator(min_interval_seconds=0, queue_timeout_seconds=1)
     assert coordinator.run(lambda: "first") == "first"
@@ -33,6 +34,7 @@ def test_coordinator_prioritizes_waiting_requests():
 
 def test_queue_timeout_removes_ticket_and_recovers():
     import threading
+
     import pytest
     coordinator = YahooRequestCoordinator(min_interval_seconds=0, queue_timeout_seconds=0.05)
     entered = threading.Event()

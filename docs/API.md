@@ -763,3 +763,17 @@ the active leader.
 The dashboard database field is `SUPABASE_POSTGRES` in production and
 `LOCAL_SQLITE` in local development. `/api/health` is intentionally a
 liveness/keepalive endpoint, not a database-readiness probe.
+
+- `/lightweight-charts.js`: Local bundled TradingView Lightweight Charts v4.2.0 static script.
+- `static/dashboard.html`
+- `static/app.js`
+- `static/lightweight-charts.js`
+- `static/styles.css`
+- `static/appearance.js`
+- `static/dashboard-live-wiring.js`
+- `static/appearance-overrides.css`
+- `static/foundation.css`
+- `static/notifications.js`
+- `static/manifest.webmanifest`
+- `static/sw.js`
+- `static/app-icon.svg`

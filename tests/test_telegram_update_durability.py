@@ -53,13 +53,14 @@ def test_main_processes_authorized_command_before_advancing_offset(monkeypatch):
     database = FakeDatabase()
     handled = []
     monkeypatch.setattr(main, "DB", database)
+    monkeypatch.setenv("ADMIN_USER_IDS", "12345")
     monkeypatch.setattr(main, "_handle_command", lambda chat, command: handled.append((chat, command)))
     from types import SimpleNamespace
     monkeypatch.setattr(main, "settings", SimpleNamespace(telegram_chat_id="12345"))
 
     update = {
         "update_id": 99001,
-        "message": {"chat": {"id": 12345}, "text": "/scan@multibot"},
+        "message": {"chat": {"id": 12345}, "from": {"id": 12345}, "text": "/scan@multibot"},
     }
     assert main._process_telegram_update(update) is True
     assert handled == [("12345", "/scan")]

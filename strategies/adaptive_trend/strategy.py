@@ -5,7 +5,9 @@ owned by the core engine; this module only computes the trading decision and
 its initial exit levels.
 """
 from __future__ import annotations
+
 import pandas as pd
+
 from strategies.base import Signal, Strategy, StrategyManifest
 
 IST = "Asia/Kolkata"

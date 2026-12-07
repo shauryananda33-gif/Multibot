@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import os
 import re
-import time
 import threading
+import time
 
-from db import DatabaseManager as _SQLiteDatabaseManager
 from db import DatabaseError, _RemoteRow
+from db import DatabaseManager as _SQLiteDatabaseManager
 
 SUPABASE_DB_URL = os.getenv("SUPABASE_DB_URL", "").strip()
 SUPABASE_DB_SSLMODE = os.getenv("SUPABASE_DB_SSLMODE", "require").strip() or "require"

@@ -1,5 +1,5 @@
-from telegram import TelegramMessage
 import notification_service
+from telegram import TelegramMessage
 
 
 class _AuditFailDatabase:

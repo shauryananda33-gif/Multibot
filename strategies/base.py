@@ -1,10 +1,13 @@
 """Stable plug-in contract for MULTIBOT2 strategies."""
 from __future__ import annotations
+
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
-import re
+
 import pandas as pd
+
 
 @dataclass(frozen=True)
 class Signal:

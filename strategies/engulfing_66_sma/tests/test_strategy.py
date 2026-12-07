@@ -4,7 +4,6 @@ import pytest
 
 from strategies.engulfing_66_sma import create_strategy
 
-
 IST = "Asia/Kolkata"
 
 

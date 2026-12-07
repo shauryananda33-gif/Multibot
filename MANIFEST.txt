@@ -38,3 +38,8 @@ Documentation
 - STRATEGY_DEVELOPER_GUIDE.md
 - FINALIZATION_RULEBOOK.md
 - MULTIBOT2_CANONICAL_NOTES.md
+
+- `orb_ema_fno` (15m ORB + EMA20 NSE 5m strategy)
+
+strategies/orb_ema_fno/strategy.py
+15m ORB + EMA20 (F&O) 1.0.0

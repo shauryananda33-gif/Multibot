@@ -1,11 +1,11 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
-APP = (ROOT / "app.js").read_text(encoding="utf-8")
-CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
-FOUNDATION = (ROOT / "foundation.css").read_text(encoding="utf-8")
-OVERRIDES = (ROOT / "appearance-overrides.css").read_text(encoding="utf-8")
+HTML = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
+APP = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+CSS = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
+FOUNDATION = (ROOT / "static" / "foundation.css").read_text(encoding="utf-8")
+OVERRIDES = (ROOT / "static" / "appearance-overrides.css").read_text(encoding="utf-8")
 
 
 def test_v36_exposes_the_supported_style_theme_and_accent_choices():

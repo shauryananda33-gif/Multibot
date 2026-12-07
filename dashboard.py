@@ -1,31 +1,31 @@
 """Backend-only dashboard payload builder. No strategy/risk calculations."""
 from __future__ import annotations
+
 from datetime import datetime
-from typing import Any, Iterable
 from zoneinfo import ZoneInfo
-from signal_lifecycle import dashboard_signal
+
 from config import (
-    account_names,
-    accounts_state,
     ACCOUNT_SIZE_INR,
     ACCOUNT_TRADE_LIMITS,
     APP_VERSION,
     BACKTEST_ASSETS,
     IST_TIMEZONE,
     LEVERAGE,
-    assets_for_strategy,
-    live_assets,
-    live_symbols,
-    LIVE_SYMBOLS,
     RISK_PER_TRADE_INR,
     SIGNAL_FRESHNESS_HOURS,
     WHAT_IS_NEW,
+    account_names,
+    accounts_state,
+    assets_for_strategy,
     in_new_york_session,
+    live_assets,
+    live_symbols,
     resolve_account,
     routing_state,
 )
-from strategies import Signal
-from trading import AccountState, PaperTrade
+from signal_lifecycle import dashboard_signal
+from trading import AccountState
+
 
 def signal_to_dict(s):
     if isinstance(s, dict):

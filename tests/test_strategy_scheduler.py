@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from strategy_scheduler import StrategyScheduler
 from strategies.base import StrategyManifest
+from strategy_scheduler import StrategyScheduler
 
 
 class StubStrategy:

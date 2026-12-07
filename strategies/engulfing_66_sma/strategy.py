@@ -14,7 +14,6 @@ import pandas as pd
 from config import LIVE_SYMBOLS
 from strategies.base import Signal, Strategy, StrategyManifest
 
-
 IST = "Asia/Kolkata"
 
 

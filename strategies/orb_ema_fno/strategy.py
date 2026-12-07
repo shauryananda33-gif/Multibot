@@ -1,6 +1,8 @@
 """15-min Opening Range Breakout (ORB) + EMA20 strategy for NSE Indices (1m/5m)."""
 from __future__ import annotations
+
 import pandas as pd
+
 from strategies.base import Signal, Strategy, StrategyManifest
 
 
@@ -11,7 +13,7 @@ class OrbEmaFnoStrategy(Strategy):
         version="1.0.0",
         description="15-minute Opening Range Breakout aligned with 20-EMA, 1:2 RR (0.35% SL / 0.70% TP).",
         assets=("^NSEI", "^NSEBANK"),
-        timeframes=("5m", "1m"),
+        timeframes=("5m",),
         schedule="nse_5m",
         parameters={
             "sl_pct": {"default": 0.0035, "min": 0.001, "max": 0.02},

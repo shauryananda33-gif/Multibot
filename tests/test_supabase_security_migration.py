@@ -1,5 +1,6 @@
 from pathlib import Path
 
+
 def test_private_schema_security_migration_enables_rls_for_all_tables():
     root = Path(__file__).resolve().parents[1]
     path = root / "supabase" / "migrations" / "20261125175557_multibot_security_and_request_coordination.sql"

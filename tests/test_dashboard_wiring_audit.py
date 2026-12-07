@@ -4,8 +4,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_dashboard_history_has_live_trade_and_scan_surfaces():
-    html = (ROOT / "dashboard.html").read_text(encoding="utf-8")
-    app = (ROOT / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
+    app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert 'id="histPanelOpen"' in html
     assert 'id="histPanelScans"' in html
     assert "function renderHistory()" in app
@@ -39,7 +39,7 @@ def test_signal_history_and_deliveries_use_the_durable_database():
 
 
 def test_appearance_bridge_does_not_double_bind_existing_runtime_controls():
-    source = (ROOT / "appearance.js").read_text(encoding="utf-8")
+    source = (ROOT / "static" / "appearance.js").read_text(encoding="utf-8")
     assert 'themeToggle' not in source
     assert 'compactModeToggle' not in source
     assert 'reduceMotionToggle' not in source

@@ -6,14 +6,15 @@ here.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from threading import Lock
-import logging
+
 import pandas as pd
 
 from config import (
-    GOLD_SWEEP_HOURS_IST,
     BTC_SWEEP_HOURS_IST,
+    GOLD_SWEEP_HOURS_IST,
     IST_TIMEZONE,
     LIVE_ASSET_MAP,
     NSE_INDEX_SWEEP_HOURS_IST,

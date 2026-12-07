@@ -1,8 +1,8 @@
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
+CSS = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
 STYLES = ("terminal", "neo", "modern")
 ACCENTS = ("emerald", "indigo", "amber", "rose", "cyan")
 THEMES = ("light", "dark")

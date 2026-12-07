@@ -1,5 +1,6 @@
 """Canonical release metadata and What's New source for MULTIBOT2."""
 from __future__ import annotations
+
 from typing import Final
 
 APP_VERSION: Final[str] = "3.6.0"

@@ -1110,3 +1110,14 @@ Sweep 4H 2.1.0
 
 This inventory is asserted against the live registry by
 tests/test_version_consistency.py, so it cannot drift from the code.
+
+
+## Added F&O, FSM & Sandbox Modules
+- `fno_builder`: Local Parquet F&O Strategy Builder & Tester (`NIFTY`, `BANKNIFTY`, `SENSEX`).
+- `fsm_states`: Explicit `Enum` finite state machines (`DayPosState`, `LegRiskState`, `TradeStatus`, `ExitReason`).
+- `nse_costs`: NSE lot sizes and statutory F&O fee calculations.
+- `py_sandbox`: AST-guarded isolated Python strategy subprocess runner (disabled by default via `ENABLE_PY_SANDBOX`).
+
+- `orb_ema_fno` (15m ORB + EMA20 NSE 5m strategy)
+
+- **15m ORB + EMA20 (F&O)** (`orb_ema_fno`): 5m Opening Range Breakout aligned with EMA20 on NSE indices.

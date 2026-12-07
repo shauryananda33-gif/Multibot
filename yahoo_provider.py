@@ -12,8 +12,8 @@ import logging
 import os
 import re
 import time
-import zlib
 import warnings
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock, RLock

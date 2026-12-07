@@ -1,6 +1,9 @@
-import pandas as pd, numpy as np
+import numpy as np
+import pandas as pd
+
 from backtest import backtest_strategy
 from strategies.adaptive_trend import AdaptiveTrendMomentum
+
 
 def test_backtest_exposes_all_required_metrics():
     idx=pd.date_range("2024-01-01",periods=160,freq="D",tz="Asia/Kolkata"); c=pd.Series(np.linspace(100,300,160),index=idx); f=pd.DataFrame({"open":c-.5,"high":c+2,"low":c-2,"close":c},index=idx)

@@ -1,13 +1,15 @@
 """Universal paper-trade monitor for every strategy."""
 from __future__ import annotations
+
 import logging
+
 import pandas as pd
-from config import ACCOUNT_SIZES,LIVE_ASSET_MAP,account_names
+
 from db import DatabaseManager
 from fsm_states import TradeStatus, transition_trade_status
-from trading import AccountState,PaperTrade,TradePlan,close_trade,realized_pnl
 from notification_service import NotificationService
 from telegram import trade_closed_message
+from trading import AccountState, PaperTrade, TradePlan, close_trade, realized_pnl
 
 logger=logging.getLogger("multibot2.trade_monitor")
 

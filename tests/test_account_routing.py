@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import config
 from config import (
     ACCOUNT_NAMES,
     ACCOUNT_ROUTING,

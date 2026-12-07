@@ -1,3 +1,4 @@
+
 """Isolated Python Strategy Sandbox & Backtest Runner (OpenAlgo-inspired process isolation)."""
 from __future__ import annotations
 
@@ -13,17 +14,19 @@ import tempfile
 import time
 import traceback
 from contextlib import redirect_stdout
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from config import DATA_DIR
 from fsm_states import DayPosState, ExitReason, transition_day_pos
 from nse_costs import get_lot_size, nse_futures_cost
 
-SCRIPTS_DIR = "/home/ubuntu/Multibot/data/py_strategies"
-FNO_DIR = "/home/ubuntu/Multibot/data/fno/index"
-CANDLES_DIR = "/home/ubuntu/Multibot/data/candles"
+SCRIPTS_DIR = str(DATA_DIR / "py_strategies")
+FNO_DIR = str(DATA_DIR / "fno" / "index")
+CANDLES_DIR = str(DATA_DIR / "candles")
 
 _ALLOWED_IMPORTS = frozenset({
     "math", "statistics", "datetime", "json", "re",
@@ -250,6 +253,9 @@ def _execute_worker(job_path: str, out_path: str) -> None:
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_CPU, (12, 12))
+        resource.setrlimit(resource.RLIMIT_AS, (1536 * 1024 * 1024, 1536 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (10 * 1024 * 1024, 10 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
     except Exception:
         pass
 
@@ -400,6 +406,8 @@ def _execute_worker(job_path: str, out_path: str) -> None:
 
 def run_isolated_python(payload: dict[str, Any]) -> dict[str, Any]:
     """Spawn an isolated subprocess to execute & backtest user Python strategy."""
+    if os.getenv("ENABLE_PY_SANDBOX", "false").strip().lower() != "true":
+        raise PermissionError("Python sandbox is disabled (ENABLE_PY_SANDBOX!=true)")
     code = str(payload.get("code") or "")
     _validate_ast(code)
 
@@ -411,7 +419,7 @@ def run_isolated_python(payload: dict[str, Any]) -> dict[str, Any]:
 
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "PYTHONPATH": "/home/ubuntu/Multibot",
+            "PYTHONPATH": str(Path(__file__).resolve().parent),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         try:

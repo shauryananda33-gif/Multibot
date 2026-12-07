@@ -1,7 +1,9 @@
 """Automatic strategy discovery and registry."""
 from __future__ import annotations
-import importlib, pkgutil
-from typing import Iterable
+
+import importlib
+import pkgutil
+
 from .base import Strategy
 
 #: The strategies this repository ships. Dropping a new package into
@@ -14,6 +16,7 @@ BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
     "adaptive_trend",
     "engulfing_66_sma",
     "engulfing_66_sma_5m",
+    "orb_ema_fno",
     "sweep_v2",
 )
 

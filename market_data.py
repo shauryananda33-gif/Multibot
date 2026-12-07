@@ -10,13 +10,11 @@ import pandas as pd
 
 from config import (
     IST_TIMEZONE,
+    LIVE_ASSET_MAP,
     NSE_MARKET_CLOSE,
     NSE_MARKET_OPEN,
-    NSE_15_SYMBOLS,
-    LIVE_ASSET_MAP,
 )
 from yahoo_provider import YahooProvider
-
 
 REQUIRED_OHLC = (
     "open",

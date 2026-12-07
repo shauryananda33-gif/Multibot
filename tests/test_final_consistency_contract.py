@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import pandas as pd
 
 from dashboard import signal_to_dict
@@ -29,8 +30,8 @@ def test_dashboard_signal_marks_missing_levels_non_actionable():
 
 
 def test_final_frontend_contract_uses_safe_json_and_separated_backtest_semantics():
-    app=(ROOT/"app.js").read_text(encoding="utf-8")
-    css=(ROOT/"styles.css").read_text(encoding="utf-8")
+    app=(ROOT/"static"/"app.js").read_text(encoding="utf-8")
+    css=(ROOT/"static"/"styles.css").read_text(encoding="utf-8")
     assert "async function loadDashboard()" in app
     assert "If-None-Match" in app
     assert "fetch(`/api/backtest?${qs}`" in app

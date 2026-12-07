@@ -1,9 +1,8 @@
 """Deployment contract: Render is the only application host."""
-from pathlib import Path
 import io
+from pathlib import Path
 
 import main
-
 
 ROOT = Path(__file__).resolve().parents[1]
 

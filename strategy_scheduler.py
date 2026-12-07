@@ -5,17 +5,18 @@ import pandas as pd
 
 from config import (
     BTC_SWEEP_HOURS_IST,
-    GOLD_SWEEP_HOURS_IST,
     FOREX_SWEEP_HOURS_IST,
+    GOLD_SWEEP_HOURS_IST,
+    IST_TIMEZONE,
     NSE_INDEX_SWEEP_HOURS_IST,
     SWEEP_MINUTE_GLOBAL,
     SWEEP_MINUTE_NSE,
-    IST_TIMEZONE,
 )
 
 SCHEDULES = {
     "canonical_sweep_schedule": {"type": "canonical_sweep"},
     "daily_completed_candle": {"type": "interval", "seconds": 86400},
+    "nse_5m": {"type": "nse_5m"},
 }
 
 
@@ -73,6 +74,24 @@ def _canonical_events(start: pd.Timestamp, end: pd.Timestamp):
         day += pd.Timedelta(days=1)
 
 
+def _nse_5m_events(start: pd.Timestamp, end: pd.Timestamp, holidays: set[str] | None = None):
+    """Yield completed 5-minute NSE session candle closes (09:20..15:30 IST, Mon-Fri)."""
+    start = pd.Timestamp(start).tz_convert(IST_TIMEZONE)
+    end = pd.Timestamp(end).tz_convert(IST_TIMEZONE)
+    holiday_set = holidays or set()
+    day = start.normalize()
+    last_day = end.normalize() + pd.Timedelta(days=1)
+    while day <= last_day:
+        if day.weekday() < 5 and day.date().isoformat() not in holiday_set:
+            sess_open = day + pd.Timedelta(hours=9, minutes=20)
+            sess_close = day + pd.Timedelta(hours=15, minutes=30)
+            cur = sess_open
+            while cur <= sess_close:
+                if start < cur <= end:
+                    yield cur
+                cur += pd.Timedelta(minutes=5)
+        day += pd.Timedelta(days=1)
+
 class StrategyScheduler:
     def __init__(self):
         self._last = {}
@@ -98,9 +117,9 @@ class StrategyScheduler:
                     "add it to SCHEDULES or use {'type':'interval','seconds':N}."
                 )
             if spec["type"] == "canonical_sweep":
-                # Retain the legacy nominal interval for callers that display
-                # schedule metadata; scanner_loop uses seconds_until_next_due.
                 return 60
+            if spec["type"] == "nse_5m":
+                return 300
             seconds = int(spec["seconds"])
         if seconds <= 0:
             raise ValueError(f"Invalid schedule interval for {strategy.manifest.id}")
@@ -113,17 +132,21 @@ class StrategyScheduler:
             raise ValueError("Scheduler timestamps must be timezone-aware")
         current = current.tz_convert(IST_TIMEZONE)
         schedule = strategy.manifest.schedule
-        is_canonical = (
-            not isinstance(schedule, dict)
-            and str(schedule) in SCHEDULES
-            and SCHEDULES[str(schedule)]["type"] == "canonical_sweep"
-        )
+        sched_type = SCHEDULES[str(schedule)]["type"] if (not isinstance(schedule, dict) and str(schedule) in SCHEDULES) else None
+        is_canonical = sched_type == "canonical_sweep"
+        is_nse_5m = sched_type == "nse_5m"
         last = self._last.get(key)
         if last is None:
             self._last[key] = current
             return True
         if is_canonical:
             due_events = sorted(_canonical_events(last, current))
+            if not due_events:
+                return False
+            self._last[key] = due_events[-1]
+            return True
+        if is_nse_5m:
+            due_events = sorted(_nse_5m_events(last, current))
             if not due_events:
                 return False
             self._last[key] = due_events[-1]
@@ -144,11 +167,9 @@ class StrategyScheduler:
         if last is None:
             return 0.0
         schedule = strategy.manifest.schedule
-        is_canonical = (
-            not isinstance(schedule, dict)
-            and str(schedule) in SCHEDULES
-            and SCHEDULES[str(schedule)]["type"] == "canonical_sweep"
-        )
+        sched_type = SCHEDULES[str(schedule)]["type"] if (not isinstance(schedule, dict) and str(schedule) in SCHEDULES) else None
+        is_canonical = sched_type == "canonical_sweep"
+        is_nse_5m = sched_type == "nse_5m"
         if is_canonical:
             # If a configured event elapsed while the previous scan was
             # running, return immediately so is_due() can consume it.
@@ -158,4 +179,11 @@ class StrategyScheduler:
             horizon = current + pd.Timedelta(days=8)
             next_events = sorted(_canonical_events(current, horizon))
             return max(0.0, (next_events[0] - current).total_seconds()) if next_events else 3600.0
+        if is_nse_5m:
+            overdue = sorted(_nse_5m_events(last, current))
+            if overdue:
+                return 0.0
+            horizon = current + pd.Timedelta(days=5)
+            next_events = sorted(_nse_5m_events(current, horizon))
+            return max(0.0, (next_events[0] - current).total_seconds()) if next_events else 300.0
         return max(0.0, self.interval_seconds(strategy) - (current - last).total_seconds())

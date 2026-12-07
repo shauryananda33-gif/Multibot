@@ -12,7 +12,6 @@ from config import (
     NSE_MARKET_OPEN,
 )
 
-
 # 1H candles are represented by their CLOSE timestamp.
 # The market-minute convention is:
 #   10:15 -> 09:15-10:14

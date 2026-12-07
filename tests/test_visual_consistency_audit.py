@@ -1,11 +1,11 @@
 """Visual regression guards for the shipped v3.6 Mavis dashboard."""
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
-APP = (ROOT / "app.js").read_text(encoding="utf-8")
-SHEETS = [ROOT / name for name in ("styles.css", "foundation.css", "appearance-overrides.css")]
+HTML = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
+APP = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+SHEETS = [ROOT / name for name in ("static/styles.css", "static/foundation.css", "static/appearance-overrides.css")]
 
 
 def test_every_dashboard_page_has_a_real_container_and_navigation_target():

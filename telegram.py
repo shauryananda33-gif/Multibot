@@ -1,13 +1,15 @@
 """Telegram adapter. It formats canonical signals/trades but never computes them."""
 from __future__ import annotations
-from dataclasses import dataclass
+
 import os
+from dataclasses import dataclass
 from urllib import parse, request
-import pandas as pd
-from strategies import Signal
-from trading import PaperTrade
+
 from config import LIVE_ASSET_MAP
 from release_notes import telegram_whats_new
+from strategies import Signal
+from trading import PaperTrade
+
 BR="━━━━━━━━━━━━━━━━━━━━━━"; BR2="━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 DASHBOARD_URL=os.getenv("DASHBOARD_URL","https://multibot-3hsb.onrender.com/dashboard")
 ARCHITECTURE_URL=os.getenv("ARCHITECTURE_URL","https://multibot-3hsb.onrender.com/architecture")

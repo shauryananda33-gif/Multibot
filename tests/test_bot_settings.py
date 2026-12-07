@@ -384,7 +384,7 @@ def test_unusable_file_falls_back_to_defaults(isolated_settings, content):
 # --------------------------------------------------------------------------
 
 def test_position_size_follows_the_account_risk_budget():
-    from trading import AccountState, quantity_for_risk, register_trade, TradingRuleError
+    from trading import AccountState, TradingRuleError, quantity_for_risk, register_trade
 
     save(add_account(default_settings()))
     scalp = AccountState("scalp", 250_000.0, 250_000.0, 0.0, 0)

@@ -4,9 +4,10 @@ release_notes.APP_VERSION is the single source of truth. The packaging
 metadata drifted from it for several releases because nothing checked it.
 """
 from __future__ import annotations
-from pathlib import Path
+
 import re
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))

@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
-from release_notes import APP_VERSION, RELEASE_HIGHLIGHTS
+from release_notes import APP_VERSION as APP_VERSION
+from release_notes import RELEASE_HIGHLIGHTS
 
 # Backwards-compatible exports. The canonical source is release_notes.py.
 WHAT_IS_NEW: Final[tuple[str, ...]] = RELEASE_HIGHLIGHTS
 
+DATA_DIR: Final[Path] = Path(
+    os.getenv("MULTIBOT_DATA_DIR") or (Path(__file__).resolve().parent / "data")
+).resolve()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 IST_TIMEZONE: Final = "Asia/Kolkata"
 DEFAULT_TIMEFRAME: Final = "1h"
 SIGNAL_FRESHNESS_HOURS: Final = 1

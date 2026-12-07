@@ -1,9 +1,12 @@
 """Generic strategy execution: data request -> plugin -> canonical Signal."""
 from __future__ import annotations
+
 import pandas as pd
+
 from config import LIVE_ASSET_MAP
+from strategies.base import Signal, Strategy
 from yahoo_provider import YahooProvider
-from strategies.base import Strategy, Signal
+
 
 class StrategyEngine:
     def __init__(self, provider=None): self.provider = provider or YahooProvider()

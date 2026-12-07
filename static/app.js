@@ -359,7 +359,7 @@ async function loadTools() {
     $("toolsNotify").innerHTML = termHtml + chs.map((c) => `
       <div class="ledger-row"><div class="row-top"><span class="row-title">${esc(c.label || c.id)} (${esc(c.type)})</span><span class="badge ${c.enabled ? "buy" : "closed"}">${c.enabled ? "Enabled" : "Off"}</span></div>
       <div class="row-bot row-meta"><span>Events: ${(c.events || []).join(", ")}</span><span>${c.has_target ? "Configured" : "Not set"}</span></div></div>`).join("");
-    const tgBtn = $("tgTestBtn");
+    const tgBtn = document.getElementById("tgTestBtn");
     if (tgBtn) tgBtn.onclick = async () => {
       tgBtn.disabled = true; tgBtn.textContent = "Sending…";
       try {
@@ -741,8 +741,8 @@ async function runBacktest() {
         return `<div class="ledger-row"><div class="row-top"><span class="row-title">${esc(b.label)}</span><span class="badge ${cls}">₹${b.pnl.toLocaleString("en-IN")}</span></div><div class="row-bot row-meta"><span>Signals: ${b.signals}</span><span>Trades: ${b.trades} (Win ${wr})</span></div></div>`;
       }).join("");
       $("btResults").insertAdjacentHTML("afterbegin", `<div class="bt-box" style="margin-bottom:12px"><div class="sec-head"><b>Period Breakdown</b><button class="btn" id="btToggleBd" type="button" style="padding:2px 8px;font-size:11px">Hide</button></div><div id="btBdList" class="ledger-list" style="margin-top:8px">${rows}</div></div>`);
-      const tbtn = $("btToggleBd");
-      if (tbtn) tbtn.onclick = () => { const l = $("btBdList"); l.hidden = !l.hidden; tbtn.textContent = l.hidden ? "Show" : "Hide"; };
+      const tbtn = document.getElementById("btToggleBd");
+      if (tbtn) tbtn.onclick = () => { const l = document.getElementById("btBdList"); l.hidden = !l.hidden; tbtn.textContent = l.hidden ? "Show" : "Hide"; };
     }
 
     if ($("btClearBtn")) $("btClearBtn").hidden = false;
@@ -1097,7 +1097,7 @@ async function runBuilderTest() {
         titleMeta: `${res.symbol} · ${res.raw_tf || "1m"} Spot`,
       });
     }
-    const wrap = $("bldChartWrap");
+    const wrap = document.getElementById("bldChartWrap");
     if (wrap && window.LightweightCharts && (res.equity_curve || []).length) {
       const ch = LightweightCharts.createChart(wrap, {
         autoSize: true, height: 300,
@@ -1111,174 +1111,6 @@ async function runBuilderTest() {
     }
   } catch (e) {
     $("bldStatus").textContent = `Error: ${e.message}`;
-  }
-}
-
-
-// ===== ISOLATED PYTHON STRATEGY LAB =====
-const _pyState = { templates: [], activeTpl: "ema_crossover" };
-
-async function initPyLab() {
-  state.pylabInit = true;
-  try {
-    const r = await fetch("/api/pylab/init");
-    const d = await r.json();
-    if (!d.ok) return;
-    _pyState.templates = d.templates || [];
-    if ($("pySymbol")) {
-      $("pySymbol").innerHTML = (d.symbols || []).map((s) => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("");
-    }
-    const refreshSaved = (scripts) => {
-      if (!$("pySaved")) return;
-      $("pySaved").innerHTML = `<option value="">-- Unsaved / Template --</option>` +
-        (scripts || []).map((s) => `<option value="${esc(s.name)}">${esc(s.name)}.py</option>`).join("");
-    };
-    refreshSaved(d.scripts || []);
-
-    const renderTpls = () => {
-      if (!$("pyTemplates")) return;
-      $("pyTemplates").innerHTML = _pyState.templates.map((t) => `<button class="chip ${t.id===_pyState.activeTpl?"active":""}" data-pytpl="${esc(t.id)}" type="button">${esc(t.name)}</button>`).join("");
-      $("pyTemplates").querySelectorAll("[data-pytpl]").forEach((b) => {
-        b.onclick = () => {
-          const tpl = _pyState.templates.find((x) => x.id === b.dataset.pytpl);
-          if (tpl) {
-            _pyState.activeTpl = tpl.id;
-            if ($("pyCode")) $("pyCode").value = tpl.code;
-            if ($("pyTplDesc")) $("pyTplDesc").textContent = tpl.description || "";
-            if ($("pySaved")) $("pySaved").value = "";
-            renderTpls();
-          }
-        };
-      });
-    };
-    renderTpls();
-    if (_pyState.templates.length && $("pyCode") && !$("pyCode").value) {
-      $("pyCode").value = _pyState.templates[0].code;
-      if ($("pyTplDesc")) $("pyTplDesc").textContent = _pyState.templates[0].description;
-    }
-
-    if ($("pyCode")) {
-      $("pyCode").onkeydown = (e) => {
-        if (e.key === "Tab") {
-          e.preventDefault();
-          const el = e.target, s = el.selectionStart, end = el.selectionEnd;
-          el.value = el.value.substring(0, s) + "    " + el.value.substring(end);
-          el.selectionStart = el.selectionEnd = s + 4;
-        }
-      };
-    }
-
-    if ($("pySaved")) $("pySaved").onchange = async () => {
-      const nm = $("pySaved").value;
-      if (!nm) return;
-      const sr = await fetch(`/api/pylab/script?name=${encodeURIComponent(nm)}`);
-      const sd = await sr.json();
-      if (sd.ok && $("pyCode")) $("pyCode").value = sd.code;
-    };
-
-    if ($("pySaveBtn")) $("pySaveBtn").onclick = async () => {
-      const nm = prompt("Script name (letters/numbers/_):", $("pySaved")?.value || "my_strategy");
-      if (!nm) return;
-      const sr = await fetch("/api/pylab/save", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: nm, code: $("pyCode").value }),
-      });
-      const sd = await sr.json();
-      if (!sd.ok) { $("pyStatus").textContent = `Save error: ${sd.error}`; return; }
-      $("pyStatus").textContent = `Saved ${sd.name}.py`;
-      const ir = await (await fetch("/api/pylab/init")).json();
-      if (ir.ok) { refreshSaved(ir.scripts); $("pySaved").value = sd.name; }
-    };
-
-    if ($("pyDelBtn")) $("pyDelBtn").onclick = async () => {
-      const nm = $("pySaved")?.value;
-      if (!nm) return;
-      await fetch("/api/pylab/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: nm }) });
-      $("pyStatus").textContent = `Deleted ${nm}.py`;
-      const ir = await (await fetch("/api/pylab/init")).json();
-      if (ir.ok) refreshSaved(ir.scripts);
-    };
-
-    if ($("pyRunBtn")) $("pyRunBtn").onclick = runPyLab;
-  } catch (e) {
-    if ($("pyStatus")) $("pyStatus").textContent = `Py Lab init error: ${e.message}`;
-  }
-}
-
-async function runPyLab() {
-  $("pyStatus").textContent = "Running in isolated child-process sandbox...";
-  $("pyResults").hidden = true;
-  try {
-    const r = await fetch("/api/pylab/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        symbol: $("pySymbol").value,
-        tf: $("pyTf").value,
-        start: $("pyStart").value,
-        end: $("pyEnd").value,
-        slippage_pct: Number($("pySlip").value || 0.02),
-        include_costs: !!$("pyCosts")?.checked,
-        code: $("pyCode").value,
-      }),
-    });
-    const res = await r.json();
-    if (!res.ok) {
-      $("pyStatus").textContent = `Sandbox Error: ${res.error || "Execution failed"}`;
-      return;
-    }
-    const m = res.metrics || {};
-    $("pyStatus").textContent = `Sandbox completed in ${res.runtime_ms}ms · ${res.symbol} (${res.tf}) · ${m.trades || 0} trades`;
-
-    const consoleOut = [
-      ...(res.logs || []).map((x) => `[ctx.log] ${x}`),
-      ...(res.stdout ? [res.stdout.trim()] : []),
-    ].join("\n") || "(no console output)";
-
-    const trRows = (res.trades || []).slice().reverse().map((tr) => `
-      <article class="ledger-row bt-item">
-        <div class="row-top">
-          <span class="row-title"><span class="badge ${tr.direction==="BUY"?"buy":"sell"}">${esc(tr.direction)}</span><span class="mono">${tsFmt(tr.timestamp)}</span></span>
-          <span class="pnl-prominent ${tr.pnl>=0?"pos":"neg"}">${inr(tr.pnl)}</span>
-        </div>
-        <div class="bt-inline-meta">
-          <span>${tr.entry} → ${tr.exit} · Tax ${inr(tr.costs||0)}</span>
-          <span>${esc(tr.reason || "")}</span>
-        </div>
-      </article>`).join("") || `<div class="empty-box">No trades triggered by script</div>`;
-
-    $("pyResults").innerHTML = `
-      <div class="kpi-bar six inline" style="margin:8px 0">
-        <div class="kpi-item"><small>NET P&amp;L</small><strong class="${m.net_pnl_inr>=0?"pos":"neg"}">${inr(m.net_pnl_inr||0)}</strong></div>
-        <div class="kpi-item"><small>RETURN</small><strong class="${m.return_pct>=0?"pos":"neg"}">${Number(m.return_pct||0).toFixed(2)}%</strong></div>
-        <div class="kpi-item"><small>WIN RATE</small><strong>${Number(m.win_rate_pct||0).toFixed(1)}%</strong></div>
-        <div class="kpi-item"><small>PROFIT FACTOR</small><strong>${Number(m.profit_factor||0).toFixed(2)}</strong></div>
-        <div class="kpi-item"><small>MAX DD</small><strong class="neg">${Number(m.max_dd_pct||0).toFixed(2)}%</strong></div>
-        <div class="kpi-item"><small>NSE COSTS</small><strong>${inr(m.total_costs_inr||0)}</strong></div>
-      </div>
-      <div class="pane-section boxed" style="margin-bottom:12px">
-        <div class="sec-head" style="flex-wrap:wrap;gap:8px">
-          <div><b>Chart, Indicators &amp; Sandbox Trades</b> <small id="pyTvMeta" style="margin-left:6px"></small></div>
-          <div id="pyTvTools" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px"></div>
-        </div>
-        <div id="pyTvWrap" style="width:100%;height:400px;margin-top:8px;background:#131722;border-radius:6px"></div>
-        <div id="pyTradeWhy" class="muted-note" style="margin-top:8px;font-size:12px">Hover chart to inspect bars &amp; trade reasons.</div>
-      </div>
-      <div class="bt-split">
-        <div class="bt-box"><div class="sec-head"><b>Sandbox Console (stdout / ctx.log)</b><small>${res.runtime_ms}ms</small></div><pre style="padding:10px;margin:0;font:500 11.5px/1.4 var(--mono);max-height:320px;overflow:auto;white-space:pre-wrap">${esc(consoleOut)}</pre></div>
-        <div class="bt-box"><div class="sec-head"><b>Executed Trades</b><small>${(res.trades||[]).length} shown</small></div><div class="bt-scroll">${trRows}</div></div>
-      </div>`;
-    $("pyResults").hidden = false;
-
-    if ((res.candles || []).length) {
-      renderTvProChart({
-        wrapId: "pyTvWrap", metaId: "pyTvMeta", toolsId: "pyTvTools", whyId: "pyTradeWhy",
-        rawCandles: res.candles, trades: res.trades || [],
-        titleMeta: `${res.symbol} · ${res.tf}`,
-      });
-    }
-  } catch (e) {
-    $("pyStatus").textContent = `Error: ${e.message}`;
   }
 }
 

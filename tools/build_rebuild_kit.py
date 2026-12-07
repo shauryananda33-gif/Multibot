@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STRATEGY_IDS = ("adaptive_trend", "engulfing_66_sma", "sweep_v2", "_template")

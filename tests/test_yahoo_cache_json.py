@@ -163,6 +163,7 @@ def test_stale_compatible_cache_rejects_insufficient_lookback():
 
 def test_logged_yahoo_rate_limit_empty_frame_triggers_provider_wide_backoff(monkeypatch):
     import logging
+
     import pytest
 
     class FakeYFinance:

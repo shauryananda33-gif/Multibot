@@ -1,11 +1,12 @@
-import numpy as np
 from dataclasses import replace
+
+import numpy as np
 import pandas as pd
 import pytest
 
+import config
 from backtest import backtest_strategy
 from config import ACCOUNT_SIZES
-import config
 from strategies.adaptive_trend import AdaptiveTrendMomentum
 from strategies.base import Signal
 from strategies.engulfing_66_sma_5m import Engulfing66SMA5m

@@ -1,0 +1,7 @@
+[Unit]
+Description=Update DuckDNS IPv4 record
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/multibot2/deploy/oracle/duckdns-update.sh

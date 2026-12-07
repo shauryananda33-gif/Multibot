@@ -4,11 +4,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import time
 import threading
+import time
 from datetime import datetime, timezone
 
-from config import ACCOUNT_SIZE_INR, ACCOUNT_SIZES
+from config import ACCOUNT_SIZE_INR
 
 DEFAULT_DB_PATH=os.getenv("BOT_STATE_DB_PATH","/tmp/workspace/multibot2_state.db")
 TURSO_DATABASE_URL=os.getenv("TURSO_DATABASE_URL","").strip()

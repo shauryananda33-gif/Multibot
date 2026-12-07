@@ -1,26 +1,59 @@
 """MULTIBOT2 runtime: registry-driven strategies, one shared trade lifecycle."""
 from __future__ import annotations
-import errno, gzip, hashlib, hmac, json, logging, os, signal as os_signal, threading, time, uuid, warnings
-from urllib import parse, request
+
+import errno
+import gzip
+import hashlib
+import hmac
+import json
+import logging
+import os
+import signal as os_signal
+import threading
+import time
+import uuid
+import warnings
 from socketserver import ThreadingMixIn
+from urllib import parse, request
 from wsgiref.simple_server import WSGIServer, make_server
+
 import pandas as pd
+
+import bot_settings
+import channels
 from backtest import backtest_strategy
 from config import *
 from dashboard import build_dashboard_snapshot
-from supabase_db import DatabaseManager
 from news import NewsService
-from reminders import ReminderService
-import bot_settings
-import channels
-from strategy_service import RuntimeLeadershipError, StrategyService
-from strategies import discover_strategies
-from sweep_engine import last_quarantine
-from telegram import TelegramConfig, TelegramMessage, msg_backtest, msg_balance, msg_error, msg_news_pause, msg_news_refresh, msg_risk, msg_scan_error, msg_scan_result, msg_scan_started, msg_start, msg_whats_new, msg_stats, msg_summary, msg_test, msg_weekly, send_message
-from trading import AccountState
-from trade_monitor import TradeMonitor
-from strategy_scheduler import StrategyScheduler
 from news_gate import NewsGate
+from reminders import ReminderService
+from strategies import discover_strategies
+from strategy_scheduler import StrategyScheduler
+from strategy_service import RuntimeLeadershipError, StrategyService
+from supabase_db import DatabaseManager
+from sweep_engine import last_quarantine
+from telegram import (
+    TelegramConfig,
+    TelegramMessage,
+    msg_backtest,
+    msg_balance,
+    msg_error,
+    msg_news_pause,
+    msg_news_refresh,
+    msg_risk,
+    msg_scan_error,
+    msg_scan_result,
+    msg_scan_started,
+    msg_start,
+    msg_stats,
+    msg_summary,
+    msg_test,
+    msg_weekly,
+    msg_whats_new,
+    send_message,
+)
+from trade_monitor import TradeMonitor
+from trading import AccountState
 from yahoo_provider import YahooProvider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -149,7 +182,7 @@ def _require_runtime_leader():
             RUNTIME_LEADER=False
             STOP.set()
             if REMINDERS is not None: REMINDERS.stop()
-            raise RuntimeLeadershipError("Runtime lease could not be verified; trading stopped")
+            raise RuntimeLeadershipError("Runtime lease could not be verified; trading stopped") from None
         if not owned:
             RUNTIME_LEADER=False
             STOP.set()
@@ -257,7 +290,9 @@ def monitor_loop():
         except Exception: logger.exception("Monitor cycle failed")
         STOP.wait(wait_seconds)
 from datetime import date as _date
+
 from pydantic import BaseModel, Field, model_validator
+
 
 class BacktestQuery(BaseModel):
     strategy: str = Field(min_length=1)
@@ -274,7 +309,6 @@ class BacktestQuery(BaseModel):
 
 
 def _resolve_calendar_preset(period, sub_period, ref_dt):
-    import calendar
     d = ref_dt.date()
     p = (period or "").lower()
     if p in ("1w", "7d", "week"):
@@ -995,17 +1029,29 @@ def _same_origin_request(env):
         referrer_host=_hostname(referer)
         if referrer_host: return bool(host) and referrer_host==host
     return True
+def _extract_admin_token(env):
+    auth = str(env.get("HTTP_AUTHORIZATION") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return str(env.get("HTTP_X_ADMIN_TOKEN") or "").strip()
+
 def _admin_api_guard(env,start):
-    """Allow public dashboard reads while retaining same-origin API protection."""
-    if not _same_origin_request(env):
-        logger.info("API request rejected | reason=CROSS_ORIGIN origin=%s host=%s",env.get("HTTP_ORIGIN") or env.get("HTTP_REFERER"),env.get("HTTP_HOST"))
-        return _json_response(start,{"ok":False,"error":"Cross-origin requests to the dashboard API are not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden")
+    """Fail-closed constant-time admin token guard for state-mutating / sandbox routes."""
+    expected = os.getenv("ADMIN_API_TOKEN", "").strip()
+    provided = _extract_admin_token(env)
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
+        logger.warning("Admin API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
+        return _json_response(start,{"ok":False,"error":"Unauthorized: valid ADMIN_API_TOKEN required.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
     return None
+
 def _config_endpoint_guard(env,start):
     """Apply same-origin protection to public read-only configuration views."""
-    return _admin_api_guard(env,start)
+    if not _same_origin_request(env):
+        logger.info("API request rejected | reason=CROSS_ORIGIN origin=%s host=%s",env.get("HTTP_ORIGIN") or env.get("HTTP_REFERER"),env.get("HTTP_HOST"))
+        return _json_response(start,{"ok":False,"error":"Cross-origin requests to the dashboard API are not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden",env=env)
+    return None
 def build_app():
-    root=os.path.dirname(__file__); files={"/":("dashboard.html","text/html; charset=utf-8"),"/dashboard":("dashboard.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript"),"/styles.css":("styles.css","text/css"),"/appearance.js":("appearance.js","application/javascript"),"/dashboard-live-wiring.js":("dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("appearance-overrides.css","text/css"),"/foundation.css":("foundation.css","text/css"),"/notifications.js":("notifications.js","application/javascript"),"/manifest.webmanifest":("manifest.webmanifest","application/manifest+json"),"/sw.js":("sw.js","application/javascript"),"/app-icon.svg":("app-icon.svg","image/svg+xml")}
+    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml")}
     def app(env,start):
         path=env.get("PATH_INFO","/"); query=parse.parse_qs(env.get("QUERY_STRING",""))
         if path=="/ping":
@@ -1033,7 +1079,7 @@ def build_app():
                 return _json_response(start,{"ok":False,"status":"DEGRADED","timestamp":now().isoformat()},"503 Service Unavailable")
         if path=="/api/dashboard":
             # Public read-only dashboard data; mutations remain separately guarded.
-            guard=_admin_api_guard(env,start)
+            guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
             request_started=time.monotonic()
             try:
@@ -1044,7 +1090,7 @@ def build_app():
                 logger.exception("Dashboard API request failed | elapsed_ms=%s",round((time.monotonic()-request_started)*1000))
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error")
         if path=="/api/diagnostics/sweep":
-            guard=_admin_api_guard(env,start)
+            guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
             try:return _json_response(start,_sweep_diagnostic_payload(period=query.get("period",["30d"])[0]),env=env)
             except RuntimeLeadershipError as exc:
@@ -1073,6 +1119,8 @@ def build_app():
                 logger.exception("Notification channel request failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
         if path=="/api/telegram/test":
+            guard=_admin_api_guard(env,start)
+            if guard is not None: return guard
             try:
                 ok=send_message(TelegramMessage("MSG-PING-V1","🧪 *MULTIBOT2 PING*\nTelegram connection is working!"),TelegramConfig.from_env())
                 return _json_response(start,{"ok":bool(ok)},env=env)
@@ -1092,6 +1140,10 @@ def build_app():
             except Exception as exc:
                 return _json_response(start,{"ok":False,"error":str(exc)},"404 Not Found",env=env)
         if path in ("/api/pylab/run","/api/pylab/save","/api/pylab/delete"):
+            guard=_admin_api_guard(env,start)
+            if guard is not None: return guard
+            if os.getenv("ENABLE_PY_SANDBOX","false").strip().lower()!="true":
+                return _json_response(start,{"ok":False,"error":"Python sandbox disabled in production.","code":"SANDBOX_DISABLED"},"403 Forbidden",env=env)
             try:
                 import py_sandbox
                 clen=int(env.get("CONTENT_LENGTH") or 0)
@@ -1114,6 +1166,8 @@ def build_app():
                 logger.exception("Builder templates failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
         if path in ("/api/builder/run","/api/builder/save"):
+            guard=_admin_api_guard(env,start)
+            if guard is not None: return guard
             try:
                 import fno_builder
                 clen=int(env.get("CONTENT_LENGTH") or 0)
@@ -1148,7 +1202,7 @@ def build_app():
             except Exception as exc:
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
         if path in ("/api/calendar","/api/news"):
-            guard=_admin_api_guard(env,start)
+            guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
             try:return _json_response(start,_calendar_payload(query),env=env)
             except RuntimeLeadershipError as exc:return _json_response(start,{"ok":False,"error":str(exc)},"503 Service Unavailable",env=env)
@@ -1192,11 +1246,12 @@ def build_app():
     return app
 def web_server():
     global HTTP_SERVER
-    port=int(os.getenv("PORT","10000"))
+    host=os.getenv("HOST","127.0.0.1")
+    port=int(os.getenv("PORT","8000"))
     while not STOP.is_set():
         server=None
         try:
-            server=make_server("0.0.0.0",port,build_app(),server_class=ThreadingWSGIServer)
+            server=make_server(host,port,build_app(),server_class=ThreadingWSGIServer)
             with LOCK: HTTP_SERVER=server
             logger.info("Dashboard HTTP server listening | port=%s pid=%s",port,os.getpid())
             server.serve_forever()
@@ -1276,9 +1331,18 @@ def _process_telegram_update(update):
         return False
     message = update.get("message", {})
     chat_id = message.get("chat", {}).get("id")
+    sender_id = message.get("from", {}).get("id")
+    admin_ids = {x.strip() for x in os.getenv("ADMIN_USER_IDS", "").split(",") if x.strip()}
     message_text = str(message.get("text", ""))
     cmd = message_text.split()[0].split("@")[0].lower() if message_text else ""
-    if chat_id and str(chat_id) == str(settings.telegram_chat_id) and cmd:
+    if (
+        chat_id
+        and sender_id is not None
+        and admin_ids
+        and str(chat_id) == str(settings.telegram_chat_id)
+        and str(sender_id) in admin_ids
+        and cmd
+    ):
         # Run synchronously: acknowledging before the handler returns could
         # lose a command if the process restarted mid-execution.
         _handle_command(str(chat_id), cmd)

@@ -48,6 +48,7 @@ def test_yahoo_csv_cache_supports_five_minute_candles():
 
 def test_read_only_backtest_does_not_require_runtime_leader(monkeypatch):
     from types import SimpleNamespace
+
     import main
 
     class Strategy:

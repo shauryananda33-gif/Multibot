@@ -17,8 +17,6 @@ compare the generated archive byte-for-byte against its sources.
 """
 from __future__ import annotations
 
-import filecmp
-import io
 import subprocess
 import sys
 import zipfile

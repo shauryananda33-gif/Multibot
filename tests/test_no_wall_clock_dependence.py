@@ -94,6 +94,7 @@ def test_the_reference_clock_is_inside_the_freshness_window():
     import importlib.util
 
     import pandas as pd
+
     from config import SIGNAL_FRESHNESS_HOURS
 
     # Loaded by path rather than by name so this does not depend on pytest's

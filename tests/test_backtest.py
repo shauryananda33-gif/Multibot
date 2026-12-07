@@ -1,7 +1,11 @@
-import pandas as pd, numpy as np, pytest
+import numpy as np
+import pandas as pd
+import pytest
+
 from backtest import backtest_strategy
 from config import ACCOUNT_RISK_PER_TRADE, ACCOUNT_SIZES, ACCOUNT_TRADE_LIMITS
 from strategies.adaptive_trend import AdaptiveTrendMomentum
+
 
 def test_backtest_returns_metrics():
     idx=pd.date_range("2024-01-01",periods=140,freq="D",tz="Asia/Kolkata"); c=pd.Series(np.linspace(100,250,140),index=idx); f=pd.DataFrame({"open":c-1,"high":c+2,"low":c-2,"close":c},index=idx)

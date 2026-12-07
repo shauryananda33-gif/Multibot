@@ -1,5 +1,6 @@
 from supabase_db import _PostgresConnection
 
+
 class FakeConnection:
     def __init__(self, fail_commit=False):
         self.commits = 0

@@ -25,7 +25,7 @@ from dashboard import build_dashboard_snapshot
 from signal_lifecycle import dashboard_signal
 
 MAIN = ROOT / "main.py"
-APPEARANCE = ROOT / "appearance.js"
+APPEARANCE = ROOT / "static" / "appearance.js"
 API_DOC = ROOT / "docs" / "API.md"
 THEME_DOC = ROOT / "docs" / "THEME_SYSTEM.md"
 REBUILD_BRIEF = ROOT / "docs" / "REBUILD_BRIEF.md"
@@ -245,8 +245,8 @@ def test_theme_doc_covers_all_thirty_combinations():
 
 def test_appearance_js_options_match_the_documented_axis():
     """STYLES/ACCENTS in appearance.js define the axis; the doc must agree."""
-    html = (ROOT / "dashboard.html").read_text(encoding="utf-8")
-    app = (ROOT / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
+    app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     for style in STYLES:
         assert f'data-style-set="{style}"' in html
         assert style in app
@@ -258,7 +258,7 @@ def test_appearance_js_options_match_the_documented_axis():
 
 def test_theme_attributes_are_present_on_the_html_element():
     """data-theme / data-style / data-accent are how every theme rule matches."""
-    html = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "dashboard.html").read_text(encoding="utf-8")
     tag = re.search(r"<html[^>]*>", html)
     assert tag, "<html> element not found in dashboard.html"
     element = tag.group(0)
@@ -278,7 +278,7 @@ def test_contrast_tokens_are_declared_only_by_the_base_sheet():
         "--accent", "--accent-fg", "--pos", "--neg", "--warn",
     )
     for sheet in ("foundation.css", "appearance-overrides.css"):
-        text = (ROOT / sheet).read_text(encoding="utf-8")
+        text = (ROOT / "static" / sheet).read_text(encoding="utf-8")
         for token in contrast_tokens:
             assert f"{token}:" not in text, (
                 f"{sheet} re-declares {token}; only styles.css owns contrast tokens"

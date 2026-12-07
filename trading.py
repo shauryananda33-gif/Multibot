@@ -1,8 +1,11 @@
 """Canonical paper-trading, sizing, and account-risk rules."""
 from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Literal
+
 import pandas as pd
+
 from config import (
     ACCOUNT_MAX_RISK_INR,
     ACCOUNT_MAX_SIZE_INR,
@@ -19,7 +22,7 @@ from config import (
     SIGNAL_FRESHNESS_HOURS,
     account_names,
 )
-from signal_gate import normalize_timestamp, is_fresh_age
+from signal_gate import is_fresh_age, normalize_timestamp
 
 TradeSide = Literal["BUY", "SELL"]
 TradeStatus = Literal["OPEN", "CLOSED"]

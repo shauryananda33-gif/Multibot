@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+import main
 from db import DatabaseManager
 from strategy_service import RuntimeLeadershipError, StrategyService
-import main
 
 
 def test_runtime_lease_allows_one_owner_and_expires(tmp_path):

@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261206.20">
-  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261206.20">
-  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261206.20">
+  <link rel="stylesheet" href="/styles.css?v=3.6.0.20261129.2">
+  <link rel="stylesheet" href="/foundation.css?v=3.6.0.20261129.2">
+  <link rel="stylesheet" href="/appearance-overrides.css?v=3.6.0.20261129.2">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
 <style>#btResults .kpi-bar,#bldResults .kpi-bar,#pyResults .kpi-bar{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important}#btResults .kpi-item,#bldResults .kpi-item,#pyResults .kpi-item{min-width:0!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:2px!important;padding:8px 10px!important}#btResults .kpi-item strong,#bldResults .kpi-item,#pyResults .kpi-item strong{font-size:clamp(13px,1.4vw,16px)!important;word-break:break-word!important}</style><style>select,select option,input.date-input{background:var(--surface,#14171c)!important;color:var(--text,#e5e7eb)!important;color-scheme:dark light}.sel-wrap{border:0!important;background:transparent!important;overflow:visible!important;box-shadow:none!important}.sel-wrap::after{content:none!important;display:none!important}.sel-wrap select,.bt-form select,#page-builder select,#page-pylab select{width:100%!important;padding:6px 10px!important;min-height:32px!important;height:32px!important;box-sizing:border-box!important}#page-backtest select,#page-backtest input.date-input,#page-builder select,#page-pylab select,#page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important;background:var(--surface)!important;color:var(--text)!important;box-sizing:border-box!important}html[data-style="neo"] #page-backtest select,html[data-style="neo"] #page-backtest input.date-input,html[data-style="neo"] #page-builder select,#page-pylab select,html[data-style="neo"] #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea,html.neo-mode #page-backtest select,html.neo-mode #page-backtest input.date-input,html.neo-mode #page-builder select,#page-pylab select,html.neo-mode #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}#bldLegs .bld-del-btn{background:var(--accent)!important;color:var(--accent-fg)!important;font-weight:700!important;min-height:32px!important;height:32px!important;padding:0 12px!important;border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important}html[data-style="neo"] #bldLegs .bld-del-btn,html.neo-mode #bldLegs .bld-del-btn{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}</style><style>#page-backtest .bt-form,#page-builder .bt-form,#page-pylab .bt-form{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important;align-items:end!important}#btChartWrap,#bldChartWrap{overflow:hidden!important}#btResults .bt-box,#bldResults .bt-box,#pyResults .bt-box{overflow:hidden!important}#btResults .bt-box .bt-scroll,#bldResults .bt-box,#pyResults .bt-box .bt-scroll,#btResults .bt-box .ledger-list,#bldResults .bt-box,#pyResults .bt-box .ledger-list{max-height:360px!important;overflow-y:auto!important}</style><style>@media(max-width:760px){nav.rail{display:grid!important;grid-template-columns:repeat(8,minmax(0,1fr))!important;align-items:stretch!important;gap:2px!important;width:100%!important;height:56px!important;padding:4px 4px calc(4px + env(safe-area-inset-bottom))!important;overflow:hidden!important}nav.rail .nav-btn{width:100%!important;min-width:0!important;height:100%!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;padding:2px 1px!important;gap:2px!important;font-size:9px!important;line-height:1.1!important}nav.rail .nav-btn svg{width:14px!important;height:14px!important;flex:0 0 14px!important}nav.rail .nav-btn span{display:block!important;max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}}</style></head>
@@ -199,7 +199,7 @@
       </section>
 
       <!-- BACKTEST: Dedicated full-page interactive lab -->
-      <section id="page-backtest" class="page">
+      <section id="page-backtest" class="page"><!-- Historical Backtest -->
         <div class="page-head">
           <div><h2>Backtest Lab</h2><small>Interactive OHLC + Trade Markers</small></div>
         </div>
@@ -367,7 +367,7 @@
     </aside>
   </div>
 
-  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/app.js?v=3.6.0.20261206.20" defer></script>
+  <script src="/lightweight-charts.js?v=3.6.0.20261129.2" defer></script>
+  <script src="/app.js?v=3.6.0.20261129.2" defer></script>
 </body>
 </html>

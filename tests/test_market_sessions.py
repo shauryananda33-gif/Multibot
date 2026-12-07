@@ -1,7 +1,10 @@
 from types import SimpleNamespace
+
 import pandas as pd
 import pytest
+
 from market_sessions import market_session_status
+
 
 def asset(market, asset_type):
     return SimpleNamespace(market=market, asset_type=asset_type)
@@ -51,8 +54,8 @@ def test_closed_asset_is_skipped_before_news_gate_and_provider(tmp_path, monkeyp
     import strategy_service as service_module
     from config import LIVE_ASSET_MAP
     from db import DatabaseManager
-    from strategy_service import StrategyService
     from strategies import discover_strategies
+    from strategy_service import StrategyService
 
     class ForbiddenProvider:
         def fetch(self, *args, **kwargs):

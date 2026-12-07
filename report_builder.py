@@ -1,6 +1,10 @@
 """Starter script that drives the dependency graph and emits the cascade report."""
 from __future__ import annotations
-import argparse, dataclasses, html, json, os, re, sys
+
+import argparse
+import json
+import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 

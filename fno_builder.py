@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import glob
 import json
-import math
 import os
 from datetime import datetime
 from typing import Any
@@ -11,11 +10,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from config import DATA_DIR
 from fsm_states import DayPosState, ExitReason, LegRiskState, transition_day_pos, transition_leg_risk
 from nse_costs import get_lot_size, nse_futures_cost, nse_options_cost
 
-FNO_DATA_DIR = "/home/ubuntu/Multibot/data/fno"
-SAVED_STRATEGIES_PATH = "/home/ubuntu/Multibot/data/builder_strategies.json"
+FNO_DATA_DIR = str(DATA_DIR / "fno")
+SAVED_STRATEGIES_PATH = str(DATA_DIR / "builder_strategies.json")
 
 STRIKE_STEP: dict[str, int] = {
     "NIFTY": 50,
@@ -287,7 +287,7 @@ def run_builder_backtest(cfg: dict[str, Any]) -> dict[str, Any]:
             hi, lo = float(orb["high"].max()), float(orb["low"].min())
             pos, entry, e_time, sl, tp = DayPosState.FLAT, 0.0, "", 0.0, 0.0
             for _, r in rest.iterrows():
-                c, h, l, ema, tm = float(r["close"]), float(r["high"]), float(r["low"]), float(r["ema20"]), str(r["t"])
+                c, h, lo_px, ema, tm = float(r["close"]), float(r["high"]), float(r["low"]), float(r["ema20"]), str(r["t"])
                 if pos is DayPosState.FLAT:
                     if c > hi and c > ema:
                         pos = transition_day_pos(pos, DayPosState.LONG)
@@ -298,15 +298,15 @@ def run_builder_backtest(cfg: dict[str, Any]) -> dict[str, Any]:
                         entry, e_time = c - slip_pts, tm
                         sl, tp = entry * (1 + sl_pct), entry * (1 - tp_pct)
                 elif pos is DayPosState.LONG:
-                    if l <= sl or h >= tp:
-                        reason = (ExitReason.SL_HIT if l <= sl else ExitReason.TP_HIT).value
+                    if lo_px <= sl or h >= tp:
+                        reason = (ExitReason.SL_HIT if lo_px <= sl else ExitReason.TP_HIT).value
                         ex = (sl if reason == ExitReason.SL_HIT.value else tp) - slip_pts
                         gross = (ex - entry) * lot_sz
                         cost = nse_futures_cost(entry * lot_sz, ex * lot_sz) if include_costs else 0.0
                         trades.append({"date": day, "expiry": "FUT", "leg": "FUT", "strike": "-", "side": "BUY", "entry_time": e_time, "exit_time": tm, "entry_px": round(entry, 2), "exit_px": round(ex, 2), "gross_pnl": round(gross, 2), "costs": round(cost, 2), "net_pnl": round(gross - cost, 2), "reason": reason})
                         pos = transition_day_pos(pos, DayPosState.EXITED_DAY); break
                 elif pos is DayPosState.SHORT:
-                    if h >= sl or l <= tp:
+                    if h >= sl or lo_px <= tp:
                         reason = (ExitReason.SL_HIT if h >= sl else ExitReason.TP_HIT).value
                         ex = (sl if reason == ExitReason.SL_HIT.value else tp) + slip_pts
                         gross = (entry - ex) * lot_sz

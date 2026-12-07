@@ -1,8 +1,10 @@
 """Canonical signal occurrence and dashboard contract helpers."""
 from __future__ import annotations
-from dataclasses import dataclass
+
 from uuid import uuid4
+
 import pandas as pd
+
 from signal_gate import signal_status
 from strategies.base import Signal
 

@@ -1,12 +1,16 @@
 """Registry-driven backtesting and transparent strategy scoring."""
 from __future__ import annotations
-from dataclasses import dataclass, asdict, field
+
 import math
+from dataclasses import dataclass, field
+
 import pandas as pd
+
 from config import ACCOUNT_SIZES, LIVE_ASSET_MAP, USD_TO_INR
-from trading import AccountState, quantity_for_risk
 from fsm_states import ExitReason
 from strategies.base import Signal
+from trading import AccountState, quantity_for_risk
+
 
 @dataclass(frozen=True)
 class BacktestTrade:

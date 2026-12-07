@@ -1,5 +1,8 @@
-import pandas as pd, numpy as np
+import numpy as np
+import pandas as pd
+
 from strategies.adaptive_trend import AdaptiveTrendMomentum
+
 
 def frame(n=120):
     idx=pd.date_range("2025-01-01",periods=n,freq="D",tz="Asia/Kolkata"); close=pd.Series(np.linspace(100,220,n),index=idx); return pd.DataFrame({"open":close-.5,"high":close+1,"low":close-1,"close":close},index=idx)

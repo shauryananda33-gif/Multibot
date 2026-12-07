@@ -61,7 +61,7 @@ def test_dashboard_snapshot_supports_conditional_requests(monkeypatch):
 
 def test_registry_is_strategy_driven():
     main.ensure_runtime()
-    assert set(main.REGISTRY.ids()) == {"adaptive_trend", "sweep_v2", "engulfing_66_sma", "engulfing_66_sma_5m"}
+    assert set(main.REGISTRY.ids()) == {"adaptive_trend", "sweep_v2", "engulfing_66_sma", "engulfing_66_sma_5m", "orb_ema_fno"}
 
 
 
@@ -139,6 +139,7 @@ def test_repeated_scan_error_alerts_are_deduplicated(monkeypatch, tmp_path):
     process memory — so the same guarantees hold across a restart (covered in
     test_sweep_market_data_errors.py)."""
     from types import SimpleNamespace
+
     from db import DatabaseManager
 
     notifier = _FakeNotifier()
@@ -201,7 +202,9 @@ def test_origin_check_honours_forwarded_host_behind_a_proxy():
 
 def test_initial_scan_history_failure_prevents_live_scan(monkeypatch):
     from types import SimpleNamespace
+
     import pytest
+
     from db import DatabaseError
 
     calls = []
@@ -226,6 +229,7 @@ def test_initial_scan_history_failure_prevents_live_scan(monkeypatch):
 
 def test_final_scan_history_failure_does_not_replay_completed_scan(monkeypatch):
     from types import SimpleNamespace
+
     from db import DatabaseError
 
     class FinalWriteFailsDatabase:

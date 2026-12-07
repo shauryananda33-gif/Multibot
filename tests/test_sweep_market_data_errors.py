@@ -32,8 +32,8 @@ from market_data import (
     normalize_candles,
     quarantine_invalid_rows,
 )
-from strategy_service import StrategyService
 from strategies import discover_strategies
+from strategy_service import StrategyService
 from sweep_engine import build_closed_candles, last_quarantine
 from telegram import msg_scan_error
 from trading import AccountState

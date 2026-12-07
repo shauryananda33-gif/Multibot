@@ -1,6 +1,6 @@
 """Guard the shared SQLite-compatible schema used by local SQLite and Supabase Postgres."""
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_MODULE = ROOT / "db.py"
