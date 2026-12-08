@@ -48,11 +48,11 @@ def test_insufficient_capital_rejects_entry_and_tracks_margin(tmp_path: Path):
     (fdir / "index").mkdir(parents=True)
     (fdir / "options" / "NIFTY").mkdir(parents=True)
     con = duckdb.connect(":memory:")
-    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute("SET TimeZone = 'UTC'")
     con.execute(
         f"""
         COPY (
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' + INTERVAL (m) MINUTE AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') + INTERVAL (m) MINUTE AS timestamp,
                    24000.0 AS open, 24010.0 AS high, 23990.0 AS low, 24005.0 AS close,
                    0::BIGINT AS volume, '2026-06-30' AS trading_day, 'NIFTY' AS symbol
             FROM range(0, 380) t(m)
@@ -62,7 +62,7 @@ def test_insufficient_capital_rejects_entry_and_tracks_margin(tmp_path: Path):
     con.execute(
         f"""
         COPY (
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' + INTERVAL (m) MINUTE AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') + INTERVAL (m) MINUTE AS timestamp,
                    150.0 AS open, 160.0 AS high, 140.0 AS low, 155.0 AS close,
                    1000::BIGINT AS volume, 0::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,

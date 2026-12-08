@@ -779,3 +779,6 @@ The work is not complete until:
 > **Do not make MULTIBOT2 look fixed. Make MULTIBOT2 structurally correct so the same class of problem cannot return on the next page, theme, viewport, strategy, or release.**
 
 That is the standard for the next implementation pass.
+
+## NSE Chart Timestamp & Session Contract
+- Implemented shared schema-aware temporal boundary in `nse_data/time_contract.py` (`docs/NSE_DATA_TIME_CONTRACT.md`): `TIMESTAMPTZ` normalized to canonical UTC, naive timestamps fail closed unless explicitly typed, regular NSE session `09:15-15:29 IST`, `trading_day` cross-checked, and CI tests separated into deterministic synthetic vs opt-in real-data acceptance.

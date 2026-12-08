@@ -6,7 +6,6 @@ from pathlib import Path
 import duckdb
 
 import main
-from config import DATA_DIR
 from nse_data.catalog import get_data_audit_summary, query_chart_candles
 
 
@@ -15,16 +14,16 @@ def _make_chart_fixture(tmp_path: Path) -> tuple[str, str]:
     (fdir / "index").mkdir(parents=True)
     (fdir / "options" / "NIFTY").mkdir(parents=True)
     con = duckdb.connect(":memory:")
-    con.execute("SET TimeZone = 'Asia/Kolkata'")
-    # 16 days * 375 mins = 6000 bars for 5000+ cursor test
+    con.execute("SET TimeZone = 'UTC'")
+    # 16 days * 375 mins = 6000 bars (TIMESTAMPTZ in Asia/Kolkata, matching real dataset)
     con.execute(
         f"""
         COPY (
             SELECT
-                (TIMESTAMP '2026-06-01 09:15:00+05:30' + INTERVAL (d) DAY + INTERVAL (m) MINUTE) AS timestamp,
+                (TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-01 09:15:00') + INTERVAL (d) DAY + INTERVAL (m) MINUTE) AS timestamp,
                 24000.0 + d AS open, 24010.0 + d AS high, 23990.0 + d AS low, 24005.0 + d AS close,
                 0::BIGINT AS volume,
-                STRFTIME(TIMESTAMP '2026-06-01 09:15:00+05:30' + INTERVAL (d) DAY, '%Y-%m-%d') AS trading_day,
+                STRFTIME(TIMESTAMP '2026-06-01 09:15:00' + INTERVAL (d) DAY, '%Y-%m-%d') AS trading_day,
                 'NIFTY' AS symbol
             FROM range(0, 16) td(d), range(0, 375) tm(m)
         ) TO '{fdir / "index" / "NIFTY.parquet"}' (FORMAT PARQUET)
@@ -34,7 +33,7 @@ def _make_chart_fixture(tmp_path: Path) -> tuple[str, str]:
         f"""
         COPY (
             SELECT
-                TIMESTAMP '2026-07-02 09:15:00+05:30' + INTERVAL (m) MINUTE AS timestamp,
+                TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-07-02 09:15:00') + INTERVAL (m) MINUTE AS timestamp,
                 120.0 AS open, 125.0 AS high, 115.0 AS low, 122.0 AS close,
                 500::BIGINT AS volume, 10000::BIGINT AS open_interest,
                 '2026-07-02' AS trading_day, 'NIFTY' AS symbol,
@@ -48,8 +47,7 @@ def _make_chart_fixture(tmp_path: Path) -> tuple[str, str]:
 
 
 def test_spot_and_option_chart_queries_and_ist_session_alignment(tmp_path):
-    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
-    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
 
     ist = timezone(timedelta(hours=5, minutes=30))
     spot_1h = query_chart_candles(symbol="NIFTY", instrument_type="spot", tf="1h", limit=15, fno_dir=fno_dir, catalog_path=cat_path)
@@ -71,8 +69,7 @@ def test_spot_and_option_chart_queries_and_ist_session_alignment(tmp_path):
 
 
 def test_5000_plus_bar_deterministic_cursor_pagination(tmp_path):
-    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
-    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
 
     total = 0
     cursor = None
@@ -95,8 +92,7 @@ def test_5000_plus_bar_deterministic_cursor_pagination(tmp_path):
 
 
 def test_data_audit_reports_non_commercial_and_jul_aug_2026_end(tmp_path):
-    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
-    fno_dir, cat_path = (None, None) if has_real else _make_chart_fixture(tmp_path)
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
 
     audit = get_data_audit_summary(fno_dir=fno_dir, catalog_path=cat_path)
     assert audit["provenance"]["licence"] == "CC-BY-NC-4.0"
@@ -195,17 +191,17 @@ def test_duplicate_timestamp_dedup_keeps_highest_volume(tmp_path):
     fdir = tmp_path / "fno"
     (fdir / "options" / "NIFTY").mkdir(parents=True)
     con = duckdb.connect(":memory:")
-    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute("SET TimeZone = 'UTC'")
     con.execute(
         f"""
         COPY (
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    100.0 AS open, 110.0 AS high, 95.0 AS low, 105.0 AS close,
                    10::BIGINT AS volume, 500::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    102.0 AS open, 112.0 AS high, 98.0 AS low, 108.0 AS close,
                    900::BIGINT AS volume, 800::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
@@ -224,51 +220,51 @@ def test_query_chart_candles_dedup_conflicts_contracts_agg_and_pagination(tmp_pa
     fdir = tmp_path / "fno"
     (fdir / "options" / "NIFTY").mkdir(parents=True)
     con = duckdb.connect(":memory:")
-    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute("SET TimeZone = 'UTC'")
     con.execute(
         f"""
         COPY (
             -- 1. Exact duplicate at 09:15 (24000 CE): volume must stay 100, NOT 200
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    100.0 AS open, 105.0 AS high, 99.0 AS low, 102.0 AS close,
                    100::BIGINT AS volume, 500::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    100.0 AS open, 105.0 AS high, 99.0 AS low, 102.0 AS close,
                    100::BIGINT AS volume, 500::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
             -- 2. Conflicting OHLC duplicate at 09:16 (24000 CE): highest volume (300) wins
-            SELECT TIMESTAMP '2026-06-30 09:16:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:16:00') AS timestamp,
                    102.0 AS open, 106.0 AS high, 101.0 AS low, 104.0 AS close,
                    50::BIGINT AS volume, 500::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
-            SELECT TIMESTAMP '2026-06-30 09:16:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:16:00') AS timestamp,
                    103.0 AS open, 112.0 AS high, 100.0 AS low, 110.0 AS close,
                    300::BIGINT AS volume, 600::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
             -- 3. Next 5m bucket bar at 09:20 (24000 CE) for pagination test
-            SELECT TIMESTAMP '2026-06-30 09:20:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:20:00') AS timestamp,
                    110.0 AS open, 115.0 AS high, 109.0 AS low, 114.0 AS close,
                    200::BIGINT AS volume, 700::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
             -- 4. Different contract (24000 PE) and different strike (24100 CE) at same 09:15 timestamp
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    200.0 AS open, 205.0 AS high, 195.0 AS low, 202.0 AS close,
                    80::BIGINT AS volume, 400::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
                    24000::INTEGER AS strike, 'PE' AS option_type, '2026-06-30' AS expiry
             UNION ALL
-            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+            SELECT TIMEZONE('Asia/Kolkata', TIMESTAMP '2026-06-30 09:15:00') AS timestamp,
                    55.0 AS open, 58.0 AS high, 52.0 AS low, 56.0 AS close,
                    90::BIGINT AS volume, 450::BIGINT AS open_interest,
                    '2026-06-30' AS trading_day, 'NIFTY' AS symbol,

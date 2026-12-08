@@ -783,3 +783,4 @@ liveness/keepalive endpoint, not a database-readiness probe.
 - `GET /api/fno/data-audit`: Same-origin read-only DuckDB/Parquet dataset provenance (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`), coverage, and quality audit.
 - `GET /api/fno/contracts`: Same-origin read-only expiry manifest lookup by symbol.
 - `POST /api/fno/jobs` & `DELETE /api/fno/jobs/<id>`: Admin-guarded (`ADMIN_API_TOKEN`) bounded background F&O backtest job submission & cancellation.
+- `docs/NSE_DATA_TIME_CONTRACT.md`: Authoritative NSE Parquet timestamp normalization (`TZ_AWARE` -> UTC epoch internally, `Asia/Kolkata` display, `09:15-15:29 IST` regular session, `422` on ambiguous/invalid timestamps).

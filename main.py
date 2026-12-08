@@ -1225,6 +1225,7 @@ def build_app():
             if auth_err is not None: return auth_err
             try:
                 from nse_data.catalog import query_chart_candles
+                from nse_data.time_contract import TemporalContractError
                 sym=query.get("symbol",["NIFTY"])[0]
                 itype=query.get("instrument_type",["spot"])[0]
                 tf=query.get("tf",["5m"])[0]
@@ -1237,6 +1238,8 @@ def build_app():
                 otype=query.get("option_type",[None])[0]
                 out=query_chart_candles(symbol=sym,instrument_type=itype,tf=tf,before_ts=before_ts,limit=limit,expiry=expiry,strike=strike,option_type=otype)
                 return _json_response(start,out,env=env)
+            except TemporalContractError as exc:
+                return _json_response(start,{"ok":False,"code":exc.code,"error":str(exc),"column_type":exc.column_type,"is_tz_aware":exc.is_tz_aware,"remediation_hint":exc.remediation_hint},"422 Unprocessable Entity",env=env)
             except FileNotFoundError as exc:
                 return _json_response(start,{"ok":False,"error":str(exc)},"404 Not Found",env=env)
             except Exception as exc:

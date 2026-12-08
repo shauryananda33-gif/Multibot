@@ -15,6 +15,13 @@ from typing import Any
 import duckdb
 
 from config import DATA_DIR
+from nse_data.time_contract import (
+    SourceTimeConvention,
+    inspect_parquet_timestamp_contract,
+    ist_trading_day_sql,
+    session_close_utc_sql,
+    session_open_utc_sql,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +81,11 @@ def default_catalog_path() -> Path:
 
 
 def open_duckdb(path: str | Path = ":memory:", *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
-    """Open a DuckDB connection constrained for a 6 GB RAM / 1 vCPU VM."""
+    """Open a DuckDB connection constrained for a 6 GB RAM / 1 vCPU VM (canonical UTC)."""
     tmp_dir = "/tmp/multibot_duckdb_tmp"
     os.makedirs(tmp_dir, exist_ok=True)
     con = duckdb.connect(str(path), read_only=read_only)
-    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute("SET TimeZone = 'UTC'")
     con.execute("SET memory_limit = '1536MB'")
     con.execute("SET threads = 1")
     con.execute(f"SET temp_directory = '{tmp_dir}'")
@@ -377,8 +384,9 @@ def query_chart_candles(
     option_type: str | None = None,
     fno_dir: str | Path | None = None,
     catalog_path: str | Path | None = None,
+    naive_convention: SourceTimeConvention | None = None,
 ) -> dict[str, Any]:
-    """Query NSE 09:15 IST-aligned OHLCV+OI candles with deterministic cursor pagination."""
+    """Query NSE 09:15-15:29 IST-session OHLCV+OI candles with UTC epoch cursor pagination."""
     sym = symbol.strip().upper()
     if sym not in SUPPORTED_SYMBOLS:
         raise ValueError(f"Unsupported symbol: {symbol}")
@@ -414,84 +422,142 @@ def query_chart_candles(
         params = [int(strike), otype]
 
     pq_sql = str(parquet_path).replace("'", "''")
-    oi_select = "CAST(LAST(open_interest ORDER BY timestamp) AS BIGINT)" if itype == "option" else "NULL::BIGINT"
+    oi_select = "CAST(LAST(open_interest ORDER BY ts_utc) AS BIGINT)" if itype == "option" else "NULL::BIGINT"
     partition_cols = (
-        "symbol, expiry, strike, option_type, trading_day, timestamp"
+        "symbol, expiry, strike, option_type, trading_day, ts_utc"
         if itype == "option"
-        else "symbol, trading_day, timestamp"
+        else "symbol, trading_day, ts_utc"
     )
     oi_order = "COALESCE(open_interest, -1) DESC, " if itype == "option" else ""
 
-    if tf_key == "1d":
-        bucket_expr = "CAST(EPOCH(CAST(CAST(trading_day AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
-    elif tf_key == "1w":
-        bucket_expr = "CAST(EPOCH(CAST(CAST(DATE_TRUNC('week', CAST(trading_day AS DATE)) AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
-    else:
-        # Anchor every intraday bucket to that trading_day's NSE 09:15:00+05:30 open.
-        # 1h bars start strictly at 09:15, 10:15, 11:15, 12:15, 13:15, 14:15, 15:15.
-        day_open = "CAST(EPOCH(CAST(CAST(trading_day AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
-        ts_sec = "CAST(EPOCH(timestamp) AS BIGINT)"
-        bucket_expr = f"({day_open} + FLOOR(GREATEST(0, {ts_sec} - {day_open}) / {tf_sec})::BIGINT * {tf_sec})"
-
-    audit_sql = f"""
-        SELECT
-            COALESCE(SUM(cnt - 1), 0)::BIGINT,
-            COALESCE(SUM(CASE WHEN cnt > 1 AND has_conflict THEN 1 ELSE 0 END), 0)::BIGINT
-        FROM (
-            SELECT COUNT(*) AS cnt,
-                   (MIN(open) != MAX(open) OR MIN(high) != MAX(high)
-                    OR MIN(low) != MAX(low) OR MIN(close) != MAX(close)) AS has_conflict
-            FROM read_parquet('{pq_sql}')
-            WHERE ({_VALID_OHLC_EXPR}){where_extra}
-            GROUP BY {partition_cols}
-        )
-    """
-
-    cursor_clause = "WHERE bucket_ts < ?" if before_ts is not None else ""
-    all_params = list(params)
-    if before_ts is not None:
-        all_params.append(int(before_ts))
-    all_params.append(lim + 1)
-
-    sql = f"""
-        WITH dedup AS (
-            SELECT *
-            FROM read_parquet('{pq_sql}')
-            WHERE ({_VALID_OHLC_EXPR}){where_extra}
-            QUALIFY ROW_NUMBER() OVER (
-                PARTITION BY {partition_cols}
-                ORDER BY COALESCE(volume, -1) DESC,
-                         {oi_order}close DESC, high DESC, low ASC, open DESC
-            ) = 1
-        ),
-        agg AS (
-            SELECT
-                {bucket_expr} AS bucket_ts,
-                FIRST(open ORDER BY timestamp) AS open_px,
-                MAX(high) AS high_px,
-                MIN(low) AS low_px,
-                LAST(close ORDER BY timestamp) AS close_px,
-                SUM(COALESCE(volume, 0))::BIGINT AS vol_sum,
-                {oi_select} AS oi_last
-            FROM dedup
-            GROUP BY 1
-        )
-        SELECT bucket_ts, open_px, high_px, low_px, close_px, vol_sum, oi_last
-        FROM agg
-        {cursor_clause}
-        ORDER BY bucket_ts DESC
-        LIMIT ?
-    """
-
     con = open_duckdb(":memory:", read_only=False)
     try:
-        dup_row = con.execute(audit_sql, params).fetchone()
+        tcontract = inspect_parquet_timestamp_contract(
+            con, parquet_path, instrument_type=itype, naive_convention=naive_convention
+        )
+        ts_utc_expr = tcontract.ts_utc_sql
+        s_open = session_open_utc_sql("CAST(trading_day AS VARCHAR)")
+        s_close = session_close_utc_sql("CAST(trading_day AS VARCHAR)")
+        ist_day = ist_trading_day_sql("ts_utc")
+
+        base_cte = f"""
+            WITH normalized AS (
+                SELECT
+                    *,
+                    {ts_utc_expr} AS ts_utc,
+                    {s_open} AS s_open_utc,
+                    {s_close} AS s_close_utc
+                FROM read_parquet('{pq_sql}')
+                WHERE ({_VALID_OHLC_EXPR})
+                  AND TRY_CAST(trading_day AS DATE) IS NOT NULL{where_extra}
+            ),
+            classified AS (
+                SELECT
+                    *,
+                    ({ist_day} = CAST(trading_day AS VARCHAR)) AS day_matches,
+                    (ts_utc >= s_open_utc AND ts_utc < s_close_utc) AS in_reg_session,
+                    (ts_utc < s_open_utc) AS is_pre_session,
+                    (ts_utc >= s_close_utc) AS is_post_session
+                FROM normalized
+            )
+        """
+
+        session_row = con.execute(
+            f"""
+            {base_cte}
+            SELECT
+                COUNT(*) FILTER (WHERE day_matches AND in_reg_session)::BIGINT,
+                COUNT(*) FILTER (WHERE day_matches AND is_pre_session)::BIGINT,
+                COUNT(*) FILTER (WHERE day_matches AND is_post_session)::BIGINT,
+                COUNT(*) FILTER (WHERE NOT day_matches)::BIGINT
+            FROM classified
+            """,
+            params,
+        ).fetchone()
+        in_session_rows = int(session_row[0]) if session_row else 0
+        pre_session_rows = int(session_row[1]) if session_row else 0
+        post_session_rows = int(session_row[2]) if session_row else 0
+        date_mismatch_rows = int(session_row[3]) if session_row else 0
+
+        dup_row = con.execute(
+            f"""
+            {base_cte}
+            SELECT
+                COALESCE(SUM(cnt - 1), 0)::BIGINT,
+                COALESCE(SUM(CASE WHEN cnt > 1 AND has_conflict THEN 1 ELSE 0 END), 0)::BIGINT
+            FROM (
+                SELECT COUNT(*) AS cnt,
+                       (MIN(open) != MAX(open) OR MIN(high) != MAX(high)
+                        OR MIN(low) != MAX(low) OR MIN(close) != MAX(close)) AS has_conflict
+                FROM classified
+                WHERE day_matches AND in_reg_session
+                GROUP BY {partition_cols}
+            )
+            """,
+            params,
+        ).fetchone()
         dup_removed = int(dup_row[0]) if dup_row else 0
         conflict_dups = int(dup_row[1]) if dup_row else 0
+
+        day_open_epoch = "CAST(EPOCH(s_open_utc) AS BIGINT)"
+        ts_epoch = "CAST(EPOCH(ts_utc) AS BIGINT)"
+
+        if tf_key == "1d":
+            group_clause = "GROUP BY CAST(trading_day AS DATE), s_open_utc"
+            bucket_select = f"{day_open_epoch} AS bucket_ts"
+        elif tf_key == "1w":
+            # Anchor weekly bar to the first actual trading_day's 09:15 IST in that ISO week (exchange-calendar safe).
+            group_clause = "GROUP BY DATE_TRUNC('week', CAST(trading_day AS DATE))"
+            bucket_select = f"MIN({day_open_epoch}) AS bucket_ts"
+        else:
+            group_clause = "GROUP BY 1"
+            bucket_select = f"({day_open_epoch} + FLOOR(GREATEST(0, {ts_epoch} - {day_open_epoch}) / {tf_sec})::BIGINT * {tf_sec}) AS bucket_ts"
+
+        cursor_clause = "WHERE bucket_ts < ?" if before_ts is not None else ""
+        all_params = list(params)
+        if before_ts is not None:
+            all_params.append(int(before_ts))
+        all_params.append(lim + 1)
+
+        sql = f"""
+            {base_cte},
+            dedup AS (
+                SELECT *
+                FROM classified
+                WHERE day_matches AND in_reg_session
+                QUALIFY ROW_NUMBER() OVER (
+                    PARTITION BY {partition_cols}
+                    ORDER BY COALESCE(volume, -1) DESC,
+                             {oi_order}close DESC, high DESC, low ASC, open DESC
+                ) = 1
+            ),
+            agg AS (
+                SELECT
+                    {bucket_select},
+                    FIRST(open ORDER BY ts_utc) AS open_px,
+                    MAX(high) AS high_px,
+                    MIN(low) AS low_px,
+                    LAST(close ORDER BY ts_utc) AS close_px,
+                    SUM(COALESCE(volume, 0))::BIGINT AS vol_sum,
+                    {oi_select} AS oi_last
+                FROM dedup
+                {group_clause}
+            )
+            SELECT bucket_ts, open_px, high_px, low_px, close_px, vol_sum, oi_last
+            FROM agg
+            {cursor_clause}
+            ORDER BY bucket_ts DESC
+            LIMIT ?
+        """
         rows = con.execute(sql, all_params).fetchall()
     finally:
         con.close()
 
+    if date_mismatch_rows > 0:
+        logger.warning(
+            "Timestamp/trading_day mismatch rows excluded | symbol=%s type=%s file=%s count=%d",
+            sym, itype, parquet_path, date_mismatch_rows,
+        )
     if conflict_dups > 0:
         logger.warning(
             "Conflicting OHLC duplicate 1m bars detected | symbol=%s type=%s expiry=%s strike=%s cp=%s conflicts=%d removed=%d",
@@ -529,6 +595,20 @@ def query_chart_candles(
         "has_more": has_more,
         "next_cursor": next_cursor,
         "session_anchor": "09:15:00+05:30",
+        "time_contract": {
+            "source_convention": tcontract.convention.value,
+            "column_type": tcontract.column_type,
+            "is_tz_aware": tcontract.is_tz_aware,
+            "internal_tz": "UTC",
+            "display_tz": "Asia/Kolkata",
+            "regular_session": "09:15-15:29 IST",
+        },
+        "session_audit": {
+            "in_session_rows": in_session_rows,
+            "pre_session_rows": pre_session_rows,
+            "post_session_rows": post_session_rows,
+            "date_mismatch_rows": date_mismatch_rows,
+        },
         "dedup_audit": {
             "policy": "KEEP_HIGHEST_VOLUME_THEN_OI_THEN_CLOSE",
             "duplicate_rows_removed": dup_removed,
@@ -543,6 +623,7 @@ def get_expiry_settlement_spot(
     expiry_date: str,
     *,
     fno_dir: str | Path | None = None,
+    naive_convention: SourceTimeConvention | None = None,
 ) -> dict[str, Any] | None:
     """Resolve official expiry-day underlying index closing value from spot Parquet."""
     sym = symbol.strip().upper()
@@ -553,12 +634,21 @@ def get_expiry_settlement_spot(
     sp_sql = str(sp).replace("'", "''")
     con = open_duckdb(":memory:", read_only=False)
     try:
+        tcontract = inspect_parquet_timestamp_contract(
+            con, sp, instrument_type="spot", naive_convention=naive_convention
+        )
+        ts_utc = tcontract.ts_utc_sql
+        ist_day = ist_trading_day_sql(ts_utc)
         row = con.execute(
             f"""
-            SELECT close, CAST(timestamp AS VARCHAR), trading_day
+            SELECT close,
+                   STRFTIME({ts_utc} AT TIME ZONE 'Asia/Kolkata', '%Y-%m-%d %H:%M:%S+05:30'),
+                   CAST(trading_day AS VARCHAR)
             FROM read_parquet('{sp_sql}')
-            WHERE CAST(trading_day AS VARCHAR) = ? AND ({_VALID_OHLC_EXPR})
-            ORDER BY timestamp DESC
+            WHERE CAST(trading_day AS VARCHAR) = ?
+              AND ({ist_day} = CAST(trading_day AS VARCHAR))
+              AND ({_VALID_OHLC_EXPR})
+            ORDER BY {ts_utc} DESC
             LIMIT 1
             """,
             [expiry_date],
@@ -581,8 +671,9 @@ def load_spot_bars(
     end_date: str,
     *,
     fno_dir: str | Path | None = None,
+    naive_convention: SourceTimeConvention | None = None,
 ) -> list[dict[str, Any]]:
-    """Stream valid 1m index spot bars for [start_date, end_date]."""
+    """Stream valid regular-session (09:15-15:29 IST) 1m index spot bars."""
     sym = symbol.strip().upper()
     fdir = Path(fno_dir) if fno_dir else default_fno_dir()
     sp = fdir / "index" / f"{sym}.parquet"
@@ -591,16 +682,29 @@ def load_spot_bars(
     sp_sql = str(sp).replace("'", "''")
     con = open_duckdb(":memory:", read_only=False)
     try:
+        tcontract = inspect_parquet_timestamp_contract(
+            con, sp, instrument_type="spot", naive_convention=naive_convention
+        )
+        ts_utc = tcontract.ts_utc_sql
+        s_open = session_open_utc_sql("CAST(trading_day AS VARCHAR)")
+        s_close = session_close_utc_sql("CAST(trading_day AS VARCHAR)")
+        ist_day = ist_trading_day_sql(ts_utc)
         rows = con.execute(
             f"""
-            SELECT CAST(EPOCH(timestamp) AS BIGINT) AS ts_sec,
+            SELECT CAST(EPOCH({ts_utc}) AS BIGINT) AS ts_sec,
                    CAST(trading_day AS VARCHAR) AS day,
-                   STRFTIME(timestamp, '%H:%M') AS hm,
+                   STRFTIME({ts_utc} AT TIME ZONE 'Asia/Kolkata', '%H:%M') AS hm,
                    open, high, low, close
             FROM read_parquet('{sp_sql}')
             WHERE CAST(trading_day AS VARCHAR) BETWEEN ? AND ?
+              AND ({ist_day} = CAST(trading_day AS VARCHAR))
+              AND {ts_utc} >= {s_open} AND {ts_utc} < {s_close}
               AND ({_VALID_OHLC_EXPR})
-            ORDER BY timestamp ASC
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY symbol, trading_day, {ts_utc}
+                ORDER BY close DESC, high DESC, low ASC, open DESC
+            ) = 1
+            ORDER BY ts_sec ASC
             """,
             [start_date, end_date],
         ).fetchall()
@@ -619,8 +723,9 @@ def load_day_option_bars(
     strikes: list[int] | None = None,
     *,
     fno_dir: str | Path | None = None,
+    naive_convention: SourceTimeConvention | None = None,
 ) -> list[dict[str, Any]]:
-    """Stream valid 1m option bars for one (symbol, expiry, trading_day) chunk."""
+    """Stream valid regular-session (09:15-15:29 IST) 1m option bars for one day chunk."""
     sym = symbol.strip().upper()
     fdir = Path(fno_dir) if fno_dir else default_fno_dir()
     op = fdir / "options" / sym / f"{expiry_date}.parquet"
@@ -636,22 +741,31 @@ def load_day_option_bars(
         params.extend(uniq)
     con = open_duckdb(":memory:", read_only=False)
     try:
+        tcontract = inspect_parquet_timestamp_contract(
+            con, op, instrument_type="option", naive_convention=naive_convention
+        )
+        ts_utc = tcontract.ts_utc_sql
+        s_open = session_open_utc_sql("CAST(trading_day AS VARCHAR)")
+        s_close = session_close_utc_sql("CAST(trading_day AS VARCHAR)")
+        ist_day = ist_trading_day_sql(ts_utc)
         rows = con.execute(
             f"""
-            SELECT CAST(EPOCH(timestamp) AS BIGINT) AS ts_sec,
-                   STRFTIME(timestamp, '%H:%M') AS hm,
+            SELECT CAST(EPOCH({ts_utc}) AS BIGINT) AS ts_sec,
+                   STRFTIME({ts_utc} AT TIME ZONE 'Asia/Kolkata', '%H:%M') AS hm,
                    CAST(strike AS INTEGER) AS strike,
                    CAST(option_type AS VARCHAR) AS option_type,
                    open, high, low, close,
                    volume, open_interest
             FROM read_parquet('{op_sql}')
             WHERE CAST(trading_day AS VARCHAR) = ?
+              AND ({ist_day} = CAST(trading_day AS VARCHAR))
+              AND {ts_utc} >= {s_open} AND {ts_utc} < {s_close}
               AND ({_VALID_OHLC_EXPR}){strike_clause}
             QUALIFY ROW_NUMBER() OVER (
-                PARTITION BY timestamp, strike, option_type
+                PARTITION BY symbol, expiry, strike, option_type, trading_day, {ts_utc}
                 ORDER BY COALESCE(volume, -1) DESC, COALESCE(open_interest, -1) DESC, close DESC
             ) = 1
-            ORDER BY timestamp ASC
+            ORDER BY ts_sec ASC
             """,
             params,
         ).fetchall()
