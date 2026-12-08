@@ -76,12 +76,19 @@ _SAFE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # 1-minute index OHLC. Settlement therefore uses the last bar whose IST timestamp
 # falls inside the regular session [09:15, 15:30). The result is always labelled
 # as a proxy and never presented as the official closing index value.
-SETTLEMENT_RULE = "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"
+SETTLEMENT_RULE = "LAST_REGULAR_SESSION_BAR_CLOSE"
 SETTLEMENT_IS_PROXY = True
+# Final regular-session 1-minute bar (09:15..15:29 inclusive).
+SETTLEMENT_SESSION_CLOSE_HM = "15:29"
 SETTLEMENT_PROXY_NOTE = (
     "Dataset contains 1-minute index OHLC only; no official NSE/BSE settlement or "
     "closing index value is stored. This value is the last regular-session bar close "
     "and is an explicit proxy, not the official settlement price."
+)
+SETTLEMENT_FALLBACK_NOTE = (
+    "When the 15:29 IST bar is absent (truncated or partially recorded session) the last "
+    "available regular-session bar is used and settlement_fallback_used is true. When no "
+    "regular-session bar exists at all, settlement fails closed with a typed reason."
 )
 
 
@@ -650,10 +657,15 @@ def get_expiry_settlement_spot(
 ) -> dict[str, Any]:
     """Resolve the expiry-day underlying value under the documented session rule.
 
-    Rule (`SETTLEMENT_RULE`): the last bar on `expiry_date` whose IST timestamp is
-    inside the regular session ``[09:15:00, 15:30:00)``, after removing duplicate
-    ``(trading_day, ts)`` rows and rejecting rows whose IST date differs from
-    ``trading_day`` or whose OHLC is invalid.
+    Rule (`SETTLEMENT_RULE` = ``LAST_REGULAR_SESSION_BAR_CLOSE``): the last bar on
+    `expiry_date` whose IST timestamp is inside the regular session
+    ``[09:15:00, 15:30:00)``, after removing duplicate ``(trading_day, ts)`` rows and
+    rejecting rows whose IST date differs from ``trading_day`` or whose OHLC is invalid.
+
+    Fallback: when the ``15:29`` bar is absent (truncated / partially recorded session)
+    the last available regular-session bar is used and ``settlement_fallback_used`` is
+    true with ``settlement_bar_hm`` reporting the bar actually used. When no
+    regular-session bar exists at all, settlement fails closed.
 
     Post-close ticks (``15:30``-``15:59``) are deliberately excluded: they are flat,
     zero-volume after-hours rows present on nearly every trading day.
@@ -674,6 +686,7 @@ def get_expiry_settlement_spot(
         "settlement_rule": SETTLEMENT_RULE,
         "settlement_is_proxy": SETTLEMENT_IS_PROXY,
         "settlement_note": SETTLEMENT_PROXY_NOTE,
+        "settlement_fallback_note": SETTLEMENT_FALLBACK_NOTE,
     }
     if not sp.exists():
         return {**base, "available": False, "reason": "SPOT_FILE_MISSING"}
@@ -753,6 +766,10 @@ def get_expiry_settlement_spot(
         "post_session_rows": post_session_rows,
         "duplicate_rows_removed": dup_removed,
     }
+    bar_hm = str(bar_ts)[11:16] if bar_ts else None
+    diagnostics["settlement_bar_hm"] = bar_hm
+    diagnostics["settlement_is_session_close_bar"] = bar_hm == SETTLEMENT_SESSION_CLOSE_HM
+    diagnostics["settlement_fallback_used"] = bool(bar_hm and bar_hm != SETTLEMENT_SESSION_CLOSE_HM)
     if date_rows == 0:
         return {**base, **diagnostics, "available": False, "reason": "DATE_NOT_IN_DATASET"}
     if mismatch_rows == date_rows:

@@ -47,9 +47,12 @@ def test_real_expiry_settlement_reconciles_to_last_regular_session_bar(expiry):
     res = get_expiry_settlement_spot("NIFTY", expiry)
 
     assert res["available"] is True
-    assert res["settlement_rule"] == SETTLEMENT_RULE == "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"
+    assert res["settlement_rule"] == SETTLEMENT_RULE == "LAST_REGULAR_SESSION_BAR_CLOSE"
     assert res["settlement_is_proxy"] is True
     assert res["settlement_ts"] == f"{expiry} 15:29:00+05:30"
+    assert res["settlement_bar_hm"] == "15:29"
+    assert res["settlement_is_session_close_bar"] is True
+    assert res["settlement_fallback_used"] is False
     # After-hours rows exist on this date and were excluded rather than used.
     assert res["post_session_rows"] > 0
 

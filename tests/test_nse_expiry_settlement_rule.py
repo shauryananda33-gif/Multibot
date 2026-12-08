@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from nse_data.catalog import SETTLEMENT_RULE, get_expiry_settlement_spot
+from nse_data.catalog import SETTLEMENT_RULE, SETTLEMENT_SESSION_CLOSE_HM, get_expiry_settlement_spot
 from nse_engine.settlement import settle_option_at_expiry
 
 
@@ -67,7 +67,7 @@ def test_expiry_settlement_uses_last_regular_session_bar_not_after_hours(tmp_pat
     res = get_expiry_settlement_spot("NIFTY", "2026-06-30", fno_dir=fdir)
 
     assert res["available"] is True
-    assert res["settlement_rule"] == SETTLEMENT_RULE == "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"
+    assert res["settlement_rule"] == SETTLEMENT_RULE == "LAST_REGULAR_SESSION_BAR_CLOSE"
     assert res["settlement_is_proxy"] is True
     assert res["settlement_price"] == 24374.0
     assert res["settlement_ts"] == "2026-06-30 15:29:00+05:30"
@@ -93,6 +93,19 @@ def test_missing_final_bar_falls_back_to_last_in_session_observation(tmp_path):
     assert res["available"] is True
     assert res["settlement_ts"] == "2026-06-29 15:20:00+05:30"
     assert res["settlement_price"] == 23000.0 + 365
+    # Fallback behaviour is explicit, never silent.
+    assert res["settlement_bar_hm"] == "15:20"
+    assert res["settlement_is_session_close_bar"] is False
+    assert res["settlement_fallback_used"] is True
+    assert "15:29" in res["settlement_fallback_note"]
+
+
+def test_session_close_bar_is_not_flagged_as_fallback(tmp_path):
+    fdir = _fixture(tmp_path)
+    res = get_expiry_settlement_spot("NIFTY", "2026-06-30", fno_dir=fdir)
+    assert res["settlement_bar_hm"] == SETTLEMENT_SESSION_CLOSE_HM == "15:29"
+    assert res["settlement_is_session_close_bar"] is True
+    assert res["settlement_fallback_used"] is False
 
 
 def test_no_regular_session_bar_fails_closed(tmp_path):
@@ -151,6 +164,9 @@ def test_settlement_ledger_propagates_rule_and_proxy_flag(tmp_path):
     assert rec["settlement_rule"] == SETTLEMENT_RULE
     assert rec["settlement_is_proxy"] is True
     assert rec["settlement_ts"] == "2026-06-30 15:29:00+05:30"
+    assert rec["settlement_bar_hm"] == "15:29"
+    assert rec["settlement_is_session_close_bar"] is True
+    assert rec["settlement_fallback_used"] is False
 
 
 def test_settlement_ledger_surfaces_typed_unavailable_reason(tmp_path):
@@ -185,6 +201,7 @@ def test_override_is_not_marked_as_proxy(tmp_path):
     assert rec["ok"] is True
     assert rec["settlement_rule"] == "EXPLICIT_OVERRIDE"
     assert rec["settlement_is_proxy"] is False
+    assert rec["settlement_fallback_used"] is False
 
 
 @pytest.mark.parametrize("symbol", ["NIFTY", "BANKNIFTY", "SENSEX"])

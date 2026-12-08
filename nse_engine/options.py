@@ -18,6 +18,10 @@ from typing import Any
 from fsm_states import ExitReason, LegRiskState, transition_leg_risk
 from nse_data.catalog import (
     DATASET_PROVENANCE,
+    SETTLEMENT_FALLBACK_NOTE,
+    SETTLEMENT_IS_PROXY,
+    SETTLEMENT_PROXY_NOTE,
+    SETTLEMENT_RULE,
     list_option_contracts,
     load_day_option_bars,
     load_spot_bars,
@@ -485,6 +489,19 @@ def run_options_backtest(
         "settlements": settlements,
         "unsettled_legs": unsettled_legs,
         "reconciliation": reconciliation,
+        "settlement_disclosure": {
+            "settlement_rule": SETTLEMENT_RULE,
+            "is_proxy": SETTLEMENT_IS_PROXY,
+            "official_exchange_settlement_available": False,
+            "note": SETTLEMENT_PROXY_NOTE,
+            "fallback_note": SETTLEMENT_FALLBACK_NOTE,
+            "settled_legs": metrics["settled_legs"],
+            "settlement_failures": metrics["settlement_failures"],
+            "fallback_legs": sum(
+                1 for s in settlements if s.get("ok") and s.get("settlement_fallback_used")
+            ),
+            "override_parameter": "underlying_settle_override",
+        },
         "rejected_structures": rejected_structures,
         "weekday_breakdown": wd_breakdown,
         "monthly_breakdown": mo_breakdown,

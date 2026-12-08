@@ -116,7 +116,14 @@ def test_trade_and_settlement_pnl_reconcile_to_capital_delta(tmp_path):
     assert res["unsettled_legs"] == []
     assert res["margin_summary"]["settlement_failures"] == 0
     assert "MARGIN_CHECKED_ONCE_AT_ENTRY" in res["margin_summary"]["margin_release_semantics"]
-    assert res["settlements"] and res["settlements"][0]["settlement_rule"] == "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"
+    assert res["settlements"] and res["settlements"][0]["settlement_rule"] == "LAST_REGULAR_SESSION_BAR_CLOSE"
+    disc = res["settlement_disclosure"]
+    assert disc["settlement_rule"] == "LAST_REGULAR_SESSION_BAR_CLOSE"
+    assert disc["is_proxy"] is True
+    assert disc["official_exchange_settlement_available"] is False
+    assert disc["settled_legs"] == 1 and disc["settlement_failures"] == 0
+    assert disc["fallback_legs"] == 0
+    assert disc["override_parameter"] == "underlying_settle_override"
 
 
 def test_unavailable_settlement_is_surfaced_not_silently_dropped(tmp_path, monkeypatch):
@@ -129,7 +136,7 @@ def test_unavailable_settlement_is_surfaced_not_silently_dropped(tmp_path, monke
             "status": "SETTLEMENT_VALUE_UNAVAILABLE",
             "reason": "NO_REGULAR_SESSION_BAR",
             "record_type": "EXPIRY_SETTLEMENT",
-            "settlement_rule": "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST",
+            "settlement_rule": "LAST_REGULAR_SESSION_BAR_CLOSE",
         }
 
     monkeypatch.setattr(opt_mod, "settle_option_at_expiry", _fake_settle)
@@ -144,3 +151,5 @@ def test_unavailable_settlement_is_surfaced_not_silently_dropped(tmp_path, monke
         r["reason"].startswith("SETTLEMENT_VALUE_UNAVAILABLE:") for r in res["rejected_structures"]
     )
     assert res["coverage_report"]["unsettled_leg_count"] == 1
+    assert res["settlement_disclosure"]["settlement_failures"] == 1
+    assert res["settlement_disclosure"]["settled_legs"] == 0

@@ -1,6 +1,11 @@
 """Canonical NSE F&O DuckDB + Parquet data catalog and session-aligned chart queries."""
 from nse_data.catalog import (
     DATASET_PROVENANCE,
+    SETTLEMENT_FALLBACK_NOTE,
+    SETTLEMENT_IS_PROXY,
+    SETTLEMENT_PROXY_NOTE,
+    SETTLEMENT_RULE,
+    SETTLEMENT_SESSION_CLOSE_HM,
     SUPPORTED_SYMBOLS,
     TIMEFRAME_SECONDS,
     build_or_refresh_catalog,
@@ -22,6 +27,11 @@ from nse_data.time_contract import (
 __all__ = [
     "DATASET_PROVENANCE",
     "ParquetTimeContract",
+    "SETTLEMENT_FALLBACK_NOTE",
+    "SETTLEMENT_IS_PROXY",
+    "SETTLEMENT_PROXY_NOTE",
+    "SETTLEMENT_RULE",
+    "SETTLEMENT_SESSION_CLOSE_HM",
     "SUPPORTED_SYMBOLS",
     "SourceTimeConvention",
     "TIMEFRAME_SECONDS",

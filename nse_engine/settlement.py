@@ -34,6 +34,9 @@ def settle_option_at_expiry(
             "source": "override",
             "settlement_rule": "EXPLICIT_OVERRIDE",
             "settlement_is_proxy": False,
+            "settlement_bar_hm": "15:30",
+            "settlement_is_session_close_bar": False,
+            "settlement_fallback_used": False,
         }
     else:
         settle_info = get_expiry_settlement_spot(symbol, expiry_date, fno_dir=fno_dir)
@@ -103,5 +106,8 @@ def settle_option_at_expiry(
         "settlement_rule": settle_info.get("settlement_rule"),
         "settlement_is_proxy": bool(settle_info.get("settlement_is_proxy", False)),
         "settlement_bar_epoch": settle_info.get("settlement_bar_epoch"),
+        "settlement_bar_hm": settle_info.get("settlement_bar_hm"),
+        "settlement_is_session_close_bar": settle_info.get("settlement_is_session_close_bar"),
+        "settlement_fallback_used": bool(settle_info.get("settlement_fallback_used", False)),
         "settlement_duplicate_rows_removed": int(settle_info.get("duplicate_rows_removed") or 0),
     }
