@@ -105,36 +105,116 @@ def test_data_audit_reports_non_commercial_and_jul_aug_2026_end(tmp_path):
     assert audit["spot"]["NIFTY"]["max_day"] <= "2026-08-31"
 
 
-def test_chart_and_jobs_http_auth_guards(monkeypatch):
+def test_chart_and_jobs_http_auth_and_cross_account_isolation(monkeypatch, tmp_path):
+    monkeypatch.setenv("ADMIN_API_TOKEN", "admin-tok-999")
+    monkeypatch.setenv("MULTIBOT_API_TOKENS", '{"acct_a": "tok-a-111", "acct_b": "tok-b-222"}')
+    monkeypatch.setattr("nse_engine.jobs._jobs_db_path", lambda: tmp_path / "jobs.db")
+
     app = main.build_app()
     captured = {}
 
     def start(status, headers):
         captured["status"] = status
 
-    # 1. Cross-origin GET /api/chart/candles -> 403
+    # 1. Unauthenticated same-origin GET /api/chart/candles -> 401 Fail-Closed
+    env_unauth = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=5m",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body_unauth = json.loads(b"".join(app(env_unauth, start)))
+    assert captured["status"].startswith("401")
+    assert body_unauth["code"] == "UNAUTHORIZED"
+
+    # 2. Cross-origin GET /api/chart/candles -> 403
     env_x = {
         "PATH_INFO": "/api/chart/candles",
         "QUERY_STRING": "symbol=NIFTY&tf=5m",
         "REQUEST_METHOD": "GET",
         "HTTP_HOST": "localhost:10000",
         "HTTP_ORIGIN": "https://evil.example.com",
+        "HTTP_AUTHORIZATION": "Bearer tok-a-111",
         "wsgi.input": io.BytesIO(b""),
     }
     body_x = json.loads(b"".join(app(env_x, start)))
     assert captured["status"].startswith("403")
     assert body_x["code"] == "CROSS_ORIGIN"
 
-    # 2. POST /api/fno/jobs without ADMIN_API_TOKEN -> 401
-    monkeypatch.setenv("ADMIN_API_TOKEN", "secret-test-token")
-    env_j = {
+    # 3. Customer acct_a creates job -> 202 Accepted
+    payload = json.dumps({"symbol": "NIFTY", "kind": "futures"}).encode("utf-8")
+    env_post_a = {
         "PATH_INFO": "/api/fno/jobs",
         "QUERY_STRING": "",
         "REQUEST_METHOD": "POST",
         "HTTP_HOST": "localhost:10000",
-        "CONTENT_LENGTH": "2",
-        "wsgi.input": io.BytesIO(b"{}"),
+        "HTTP_AUTHORIZATION": "Bearer tok-a-111",
+        "CONTENT_LENGTH": str(len(payload)),
+        "wsgi.input": io.BytesIO(payload),
     }
-    body_j = json.loads(b"".join(app(env_j, start)))
-    assert captured["status"].startswith("401")
-    assert body_j["code"] == "UNAUTHORIZED"
+    res_a = json.loads(b"".join(app(env_post_a, start)))
+    assert captured["status"].startswith("202")
+    job_id = res_a["job_id"]
+    assert res_a["owner_account_id"] == "acct_a"
+
+    # 4. Customer acct_a reads own job -> 200 OK
+    res_get_a = json.loads(b"".join(app({
+        "PATH_INFO": f"/api/fno/jobs/{job_id}", "QUERY_STRING": "", "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer tok-a-111", "wsgi.input": io.BytesIO(b""),
+    }, start)))
+    assert captured["status"].startswith("200")
+    assert res_get_a["owner_account_id"] == "acct_a"
+
+    # 5. Customer acct_b tries GET & DELETE on acct_a's job -> 403 Forbidden
+    res_get_b = json.loads(b"".join(app({
+        "PATH_INFO": f"/api/fno/jobs/{job_id}", "QUERY_STRING": "", "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer tok-b-222", "wsgi.input": io.BytesIO(b""),
+    }, start)))
+    assert captured["status"].startswith("403")
+    assert res_get_b["code"] == "FORBIDDEN"
+
+    json.loads(b"".join(app({
+        "PATH_INFO": f"/api/fno/jobs/{job_id}", "QUERY_STRING": "", "REQUEST_METHOD": "DELETE",
+        "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer tok-b-222", "wsgi.input": io.BytesIO(b""),
+    }, start)))
+    assert captured["status"].startswith("403")
+
+    # 6. Admin can inspect & cancel acct_a's job -> 200 OK
+    res_adm = json.loads(b"".join(app({
+        "PATH_INFO": f"/api/fno/jobs/{job_id}", "QUERY_STRING": "", "REQUEST_METHOD": "DELETE",
+        "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer admin-tok-999", "wsgi.input": io.BytesIO(b""),
+    }, start)))
+    assert captured["status"].startswith("200")
+    assert res_adm["status"] == "CANCELLED"
+
+
+def test_duplicate_timestamp_dedup_keeps_highest_volume(tmp_path):
+    from nse_data.catalog import load_day_option_bars
+
+    fdir = tmp_path / "fno"
+    (fdir / "options" / "NIFTY").mkdir(parents=True)
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute(
+        f"""
+        COPY (
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   100.0 AS open, 110.0 AS high, 95.0 AS low, 105.0 AS close,
+                   10::BIGINT AS volume, 500::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   102.0 AS open, 112.0 AS high, 98.0 AS low, 108.0 AS close,
+                   900::BIGINT AS volume, 800::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+        ) TO '{fdir / "options" / "NIFTY" / "2026-06-30.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.close()
+    bars = load_day_option_bars("NIFTY", "2026-06-30", "2026-06-30", strikes=[24000], fno_dir=str(fdir))
+    assert len(bars) == 1
+    assert bars[0]["volume"] == 900
+    assert bars[0]["close"] == 108.0

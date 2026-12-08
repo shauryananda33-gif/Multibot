@@ -1044,6 +1044,38 @@ def _admin_api_guard(env,start):
         return _json_response(start,{"ok":False,"error":"Unauthorized: valid ADMIN_API_TOKEN required.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
     return None
 
+def _parse_customer_tokens() -> dict[str, str]:
+    raw = os.getenv("MULTIBOT_API_TOKENS", "").strip()
+    if not raw:
+        return {}
+    if raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+            return {str(k).strip(): str(v).strip() for k, v in data.items() if str(k).strip() and str(v).strip()}
+        except Exception:
+            return {}
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        if ":" in item:
+            acct, tok = item.split(":", 1)
+            if acct.strip() and tok.strip():
+                out[acct.strip()] = tok.strip()
+    return out
+
+def _authenticate_principal(env, start):
+    """Fail-closed authentication returning ((account_id, is_admin), None) or (None, error_response)."""
+    provided = _extract_admin_token(env) or str(env.get("HTTP_X_API_TOKEN") or "").strip()
+    if not provided:
+        return None, _json_response(start, {"ok": False, "error": "Authentication required.", "code": "UNAUTHORIZED"}, "401 Unauthorized", env=env)
+    admin_expected = os.getenv("ADMIN_API_TOKEN", "").strip()
+    if admin_expected and hmac.compare_digest(provided, admin_expected):
+        return ("admin", True), None
+    for acct_id, tok in _parse_customer_tokens().items():
+        if hmac.compare_digest(provided, tok):
+            return (acct_id, False), None
+    logger.warning("Authenticated API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
+    return None, _json_response(start, {"ok": False, "error": "Unauthorized: valid API token required.", "code": "UNAUTHORIZED"}, "401 Unauthorized", env=env)
+
 def _config_endpoint_guard(env,start):
     """Apply same-origin protection to public read-only configuration views."""
     if not _same_origin_request(env):
@@ -1189,6 +1221,8 @@ def build_app():
         if path=="/api/chart/candles":
             guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
+            principal, auth_err = _authenticate_principal(env, start)
+            if auth_err is not None: return auth_err
             try:
                 from nse_data.catalog import query_chart_candles
                 sym=query.get("symbol",["NIFTY"])[0]
@@ -1210,6 +1244,8 @@ def build_app():
         if path=="/api/fno/data-audit":
             guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
+            principal, auth_err = _authenticate_principal(env, start)
+            if auth_err is not None: return auth_err
             try:
                 from nse_data.catalog import get_data_audit_summary
                 return _json_response(start,get_data_audit_summary(),env=env)
@@ -1218,6 +1254,8 @@ def build_app():
         if path=="/api/fno/contracts":
             guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
+            principal, auth_err = _authenticate_principal(env, start)
+            if auth_err is not None: return auth_err
             try:
                 from nse_data.catalog import list_option_contracts
                 sym=query.get("symbol",["NIFTY"])[0]
@@ -1226,29 +1264,32 @@ def build_app():
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
         if path=="/api/fno/jobs" or path.startswith("/api/fno/jobs/"):
             method=env.get("REQUEST_METHOD","GET").upper()
+            principal, auth_err = _authenticate_principal(env, start)
+            if auth_err is not None: return auth_err
+            acct_id, is_admin = principal
             from nse_engine.jobs import cancel_fno_job, get_fno_job, submit_fno_job
             if method=="POST" and path=="/api/fno/jobs":
-                guard=_admin_api_guard(env,start)
-                if guard is not None: return guard
                 try:
                     clen=int(env.get("CONTENT_LENGTH") or 0)
                     raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
                     payload=json.loads(raw.decode("utf-8"))
-                    return _json_response(start,submit_fno_job(payload),"202 Accepted",env=env)
+                    return _json_response(start,submit_fno_job(payload,owner_account_id=acct_id),"202 Accepted",env=env)
                 except Exception as exc:
                     return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
             if path.startswith("/api/fno/jobs/"):
                 job_id=path.split("/api/fno/jobs/",1)[1].strip("/")
-                if method=="DELETE":
-                    guard=_admin_api_guard(env,start)
-                    if guard is not None: return guard
-                    return _json_response(start,cancel_fno_job(job_id),env=env)
-                guard=_config_endpoint_guard(env,start)
-                if guard is not None: return guard
-                job=get_fno_job(job_id)
-                if job is None:
-                    return _json_response(start,{"ok":False,"error":"Job not found"},"404 Not Found",env=env)
-                return _json_response(start,job,env=env)
+                try:
+                    if method=="DELETE":
+                        res=cancel_fno_job(job_id,requester_account_id=acct_id,is_admin=is_admin)
+                        if res is None:
+                            return _json_response(start,{"ok":False,"error":"Job not found"},"404 Not Found",env=env)
+                        return _json_response(start,res,env=env)
+                    job=get_fno_job(job_id,requester_account_id=acct_id,is_admin=is_admin)
+                    if job is None:
+                        return _json_response(start,{"ok":False,"error":"Job not found"},"404 Not Found",env=env)
+                    return _json_response(start,job,env=env)
+                except PermissionError as exc:
+                    return _json_response(start,{"ok":False,"code":"FORBIDDEN","error":str(exc)},"403 Forbidden",env=env)
         if path=="/api/backtest/range":
             try:
                 ensure_runtime()

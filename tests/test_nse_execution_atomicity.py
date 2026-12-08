@@ -51,9 +51,36 @@ def test_intrabar_sl_executes_before_tp():
 
 
 def test_three_state_liquidity_classification():
-    assert classify_liquidity(None, None) == {"volume_state": "MISSING", "oi_state": "MISSING"}
-    assert classify_liquidity(0, 0) == {"volume_state": "ZERO", "oi_state": "ZERO"}
-    assert classify_liquidity(150, 5000) == {"volume_state": "POSITIVE", "oi_state": "POSITIVE"}
+    for vol, v_exp in [(None, "MISSING"), (0, "ZERO"), (150, "POSITIVE")]:
+        for oi, oi_exp in [(None, "MISSING"), (0, "ZERO"), (5000, "POSITIVE")]:
+            assert classify_liquidity(vol, oi) == {"volume_state": v_exp, "oi_state": oi_exp}
+
+
+def test_zero_oi_on_real_or_fixture_data_never_crashes(tmp_path):
+    has_real = (DATA_DIR / "fno" / "index" / "NIFTY.parquet").exists()
+    fno_dir = None if has_real else str(_make_sample_fno_dir(tmp_path))
+    cat_path = None if has_real else str(tmp_path / "cat.duckdb")
+    start, end = ("2026-04-28", "2026-04-28") if has_real else ("2026-06-30", "2026-06-30")
+    res = run_options_backtest(
+        {
+            "symbol": "NIFTY",
+            "start": start,
+            "end": end,
+            "capital": 500000.0,
+            "entry_time": "09:20",
+            "exit_time": "15:30",
+            "expiry_filter": "0dte",
+            "legs": [
+                {"side": "SELL", "option_type": "CE", "offset": 0, "lots": 1, "sl_pct": 90.0},
+                {"side": "SELL", "option_type": "PE", "offset": 0, "lots": 1, "sl_pct": 90.0},
+            ],
+        },
+        fno_dir=fno_dir,
+        catalog_path=cat_path,
+    )
+    assert res["ok"] is True
+    assert "margin_summary" in res
+    assert res["margin_summary"]["is_approximation"] is True
 
 
 def test_model_estimated_bs_greeks():

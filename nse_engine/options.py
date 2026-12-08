@@ -25,45 +25,101 @@ from nse_data.catalog import (
 from nse_engine.contract_specs import STRIKE_STEP, get_contract_lot_size
 from nse_engine.cost_model import BrokeragePlan, calculate_options_costs
 from nse_engine.execution import classify_liquidity, estimate_bs_iv_delta, evaluate_intrabar_exit
+from nse_engine.margin import MARGIN_MODEL_DISCLAIMER, estimate_portfolio_margin
 from nse_engine.settlement import settle_option_at_expiry
+
+_STATE_KEY = {"MISSING": "missing", "ZERO": "zero", "POSITIVE": "pos"}
 
 
 def _compute_metrics(trades: list[dict[str, Any]], settlements: list[dict[str, Any]], capital: float) -> dict[str, Any]:
-    all_pnls = [float(t["net_pnl"]) for t in trades] + [float(s["net_pnl"]) for s in settlements if s.get("ok")]
+    combined = trades + [s for s in settlements if s.get("ok")]
+    all_pnls = [float(t["net_pnl"]) for t in combined]
     if not all_pnls:
         return {
-            "total_trades": 0, "settlement_events": len(settlements),
-            "wins": 0, "losses": 0, "win_rate": 0.0,
-            "net_pnl": 0.0, "gross_pnl": 0.0, "total_costs": 0.0,
-            "roi_pct": 0.0, "max_drawdown": 0.0, "max_dd_pct": 0.0, "profit_factor": 0.0,
+            "total_trades": 0, "trades": 0, "days_traded": 0, "settlement_events": len(settlements),
+            "wins": 0, "losses": 0, "win_rate": 0.0, "win_rate_pct": 0.0,
+            "net_pnl": 0.0, "net_pnl_inr": 0.0, "gross_pnl": 0.0,
+            "total_costs": 0.0, "total_costs_inr": 0.0,
+            "roi_pct": 0.0, "return_pct": 0.0,
+            "max_drawdown": 0.0, "max_dd_pct": 0.0, "profit_factor": 0.0,
+            "expectancy_inr": 0.0, "avg_win_inr": 0.0, "avg_loss_inr": 0.0,
         }
+    by_day: dict[str, float] = defaultdict(float)
+    for rec in combined:
+        by_day[str(rec.get("date", ""))] += float(rec["net_pnl"])
+    day_pnls = list(by_day.values())
+    day_wins = [p for p in day_pnls if p > 0]
+    day_losses = [p for p in day_pnls if p <= 0]
     wins = sum(1 for p in all_pnls if p > 0)
     losses = sum(1 for p in all_pnls if p <= 0)
-    gross = sum(float(t["gross_pnl"]) for t in trades) + sum(float(s["gross_pnl"]) for s in settlements if s.get("ok"))
-    costs = sum(float(t["costs"]) for t in trades) + sum(float(s["costs"]) for s in settlements if s.get("ok"))
+    gross = sum(float(t["gross_pnl"]) for t in combined)
+    costs = sum(float(t["costs"]) for t in combined)
     net = sum(all_pnls)
     eq, peak, max_dd = capital, capital, 0.0
-    for p in all_pnls:
+    for p in day_pnls:
         eq += p
         if eq > peak:
             peak = eq
         max_dd = max(max_dd, peak - eq)
     gp = sum(p for p in all_pnls if p > 0)
     gl = abs(sum(p for p in all_pnls if p < 0))
+    wr = round(len(day_wins) / max(1, len(day_pnls)) * 100, 1)
+    roi = round(net / max(1.0, capital) * 100, 2)
     return {
         "total_trades": len(trades),
+        "trades": len(trades),
+        "days_traded": len(day_pnls),
         "settlement_events": len(settlements),
         "wins": wins,
         "losses": losses,
-        "win_rate": round(wins / len(all_pnls) * 100, 1),
+        "win_rate": wr,
+        "win_rate_pct": wr,
         "gross_pnl": round(gross, 2),
         "total_costs": round(costs, 2),
+        "total_costs_inr": round(costs, 2),
         "net_pnl": round(net, 2),
-        "roi_pct": round(net / max(1.0, capital) * 100, 2),
+        "net_pnl_inr": round(net, 2),
+        "roi_pct": roi,
+        "return_pct": roi,
         "max_drawdown": round(max_dd, 2),
         "max_dd_pct": round(max_dd / max(1.0, capital) * 100, 2),
         "profit_factor": round(gp / gl, 2) if gl > 0 else (99.0 if gp > 0 else 0.0),
+        "expectancy_inr": round(net / max(1, len(day_pnls)), 2),
+        "avg_win_inr": round(sum(day_wins) / len(day_wins), 2) if day_wins else 0.0,
+        "avg_loss_inr": round(sum(day_losses) / len(day_losses), 2) if day_losses else 0.0,
     }
+
+
+def _breakdowns(combined: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    by_day: dict[str, float] = defaultdict(float)
+    for rec in combined:
+        by_day[str(rec.get("date", ""))] += float(rec["net_pnl"])
+    wd_map: dict[int, list[float]] = defaultdict(list)
+    mo_map: dict[str, list[float]] = defaultdict(list)
+    for d, pnl in by_day.items():
+        if len(d) == 10:
+            wd_map[datetime.fromisoformat(d).weekday()].append(pnl)
+            mo_map[d[:7]].append(pnl)
+    wd_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    wd_out = [
+        {
+            "label": wd_names[k],
+            "days": len(v),
+            "win_rate_pct": round(sum(1 for x in v if x > 0) / len(v) * 100, 1),
+            "net_pnl": round(sum(v), 2),
+        }
+        for k, v in sorted(wd_map.items())
+    ]
+    mo_out = [
+        {
+            "label": k,
+            "days": len(v),
+            "win_rate_pct": round(sum(1 for x in v if x > 0) / len(v) * 100, 1),
+            "net_pnl": round(sum(v), 2),
+        }
+        for k, v in sorted(mo_map.items())
+    ]
+    return wd_out, mo_out
 
 
 def _select_expiry(expiries: list[dict[str, Any]], day: str, expiry_filter: str) -> dict[str, Any] | None:
@@ -131,6 +187,9 @@ def run_options_backtest(
     rejected_structures: list[dict[str, Any]] = []
     liq_stats = {"vol_missing": 0, "vol_zero": 0, "vol_pos": 0, "oi_missing": 0, "oi_zero": 0, "oi_pos": 0}
     days_sorted = sorted(spot_by_day.keys())
+    realized_equity = capital
+    peak_margin_used = 0.0
+    margin_rejections = 0
 
     for idx_day, day in enumerate(days_sorted):
         if progress_cb and idx_day % 10 == 0:
@@ -182,8 +241,8 @@ def run_options_backtest(
                 break
             eb = series[entry_pos]
             liq = classify_liquidity(eb["volume"], eb["open_interest"])
-            liq_stats[f"vol_{liq['volume_state'].lower()[:3]}" if liq["volume_state"] != "POSITIVE" else "vol_pos"] += 1
-            liq_stats[f"oi_{liq['oi_state'].lower()[:3]}" if liq["oi_state"] != "POSITIVE" else "oi_pos"] += 1
+            liq_stats[f"vol_{_STATE_KEY[liq['volume_state']]}"] += 1
+            liq_stats[f"oi_{_STATE_KEY[liq['oi_state']]}"] += 1
 
             raw_en = float(eb["open"])
             if raw_en <= 0.5:
@@ -214,6 +273,20 @@ def run_options_backtest(
         if reject_reason or len(candidate_legs) != len(legs):
             rejected_structures.append({"date": day, "expiry": expiry, "reason": reject_reason or "REJECTED_INCOMPLETE_STRUCTURE"})
             continue
+
+        margin_info = estimate_portfolio_margin(candidate_legs, spot_px=float(fill_bar["open"]), symbol=symbol)
+        req_margin = float(margin_info["required_margin"])
+        if req_margin > realized_equity:
+            margin_rejections += 1
+            rejected_structures.append({
+                "date": day,
+                "expiry": expiry,
+                "reason": "REJECTED_INSUFFICIENT_MARGIN",
+                "required_margin": req_margin,
+                "available_capital": round(realized_equity, 2),
+            })
+            continue
+        peak_margin_used = max(peak_margin_used, req_margin)
 
         all_times = sorted({tm for lg in candidate_legs for tm in lg["bars"]})
         for tm in all_times:
@@ -281,6 +354,9 @@ def run_options_backtest(
                         fno_dir=fno_dir,
                     )
                     settle_rec["date"] = day
+                    settle_rec["margin_required"] = req_margin
+                    if settle_rec.get("ok"):
+                        realized_equity += float(settle_rec["net_pnl"])
                     settlements.append(settle_rec)
                     continue
                 px = lg["last_close"] * (1.0 - slippage_pct) if lg["side"] == "BUY" else lg["last_close"] * (1.0 + slippage_pct)
@@ -295,6 +371,8 @@ def run_options_backtest(
                 tb, ts, trade_date=day, symbol=symbol, orders=2,
                 brokerage_plan=brokerage_plan,
             ) if include_costs else {"total_cost": 0.0, "brokerage": 0.0, "total_statutory": 0.0}
+            net_tr = round(gross - cb["total_cost"], 2)
+            realized_equity += net_tr
             trades.append({
                 "date": day,
                 "expiry": expiry,
@@ -312,8 +390,9 @@ def run_options_backtest(
                 "gross_pnl": round(gross, 2),
                 "costs": cb["total_cost"],
                 "cost_breakdown": cb,
-                "net_pnl": round(gross - cb["total_cost"], 2),
+                "net_pnl": net_tr,
                 "reason": lg["reason"],
+                "margin_required": req_margin,
                 "estimated_iv": lg["est_greeks"]["estimated_iv"],
                 "estimated_delta": lg["est_greeks"]["estimated_delta"],
                 "liquidity": lg["liquidity"],
@@ -323,9 +402,11 @@ def run_options_backtest(
         progress_cb(len(days_sorted), len(days_sorted))
 
     metrics = _compute_metrics(trades, settlements, capital)
+    combined = trades + [s for s in settlements if s.get("ok")]
+    wd_breakdown, mo_breakdown = _breakdowns(combined)
     eq_curve = [{"time": start, "equity": round(capital, 2)}]
     running = capital
-    for rec in sorted(trades + [s for s in settlements if s.get("ok")], key=lambda x: str(x.get("date", ""))):
+    for rec in sorted(combined, key=lambda x: str(x.get("date", ""))):
         running += float(rec["net_pnl"])
         eq_curve.append({"time": str(rec.get("date")), "equity": round(running, 2)})
 
@@ -338,6 +419,8 @@ def run_options_backtest(
         "trades": trades,
         "settlements": settlements,
         "rejected_structures": rejected_structures,
+        "weekday_breakdown": wd_breakdown,
+        "monthly_breakdown": mo_breakdown,
         "equity_curve": eq_curve,
         "provenance": dict(DATASET_PROVENANCE),
         "coverage_report": {
@@ -351,6 +434,15 @@ def run_options_backtest(
             "entry_leg_liquidity_counts": liq_stats,
             "spot_volume_filter_applied": False,
             "note": "Index spot carries 0 volume; 3-state MISSING/ZERO/POSITIVE recorded per option leg.",
+        },
+        "margin_summary": {
+            "starting_capital": round(capital, 2),
+            "ending_available_capital": round(realized_equity, 2),
+            "peak_margin_used": round(peak_margin_used, 2),
+            "margin_rejections": margin_rejections,
+            "is_approximation": True,
+            "margin_model": "APPROXIMATE_SPAN_EXPOSURE_NO_HISTORICAL_SPAN_DATA",
+            "disclaimer": MARGIN_MODEL_DISCLAIMER,
         },
         "candles": [
             {"time": b["ts"], "open": b["open"], "high": b["high"], "low": b["low"], "close": b["close"]}

@@ -35,10 +35,22 @@ def test_nse_vs_bse_exchange_charges_and_exercise_stt():
     bse = calculate_options_costs(100000.0, 100000.0, trade_date="2025-06-01", symbol="SENSEX")
     assert nse["exchange"] == "NSE"
     assert bse["exchange"] == "BSE"
+    assert nse["exch_fee_verified"] is True
+    assert bse["exch_fee_verified"] is True
     assert nse["exchange_txn"] != bse["exchange_txn"]
 
-    ex_settle = calculate_options_costs(
+    bse_pre = calculate_options_costs(100000.0, 100000.0, trade_date="2024-06-01", symbol="SENSEX")
+    assert bse_pre["exch_fee_verified"] is False
+    assert "UNVERIFIED_SLAB_APPROXIMATION" in bse_pre["exch_fee_note"]
+
+    ex_pre = calculate_options_costs(
         50000.0, 0.0, trade_date="2025-06-01", symbol="NIFTY",
         is_expiry_exercise=True, settlement_value_turnover=200000.0,
     )
-    assert ex_settle["stt"] == 250.0  # 0.125% of 200,000
+    assert ex_pre["stt"] == 250.0  # 0.125% pre-Apr 2026
+
+    ex_apr26 = calculate_options_costs(
+        50000.0, 0.0, trade_date="2026-06-01", symbol="NIFTY",
+        is_expiry_exercise=True, settlement_value_turnover=200000.0,
+    )
+    assert ex_apr26["stt"] == 300.0  # 0.15% Apr 2026+

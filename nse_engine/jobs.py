@@ -31,6 +31,7 @@ def _connect() -> sqlite3.Connection:
         """
         CREATE TABLE IF NOT EXISTS fno_jobs (
             job_id TEXT PRIMARY KEY,
+            owner_account_id TEXT NOT NULL DEFAULT 'admin',
             status TEXT NOT NULL,
             progress_pct REAL NOT NULL,
             created_at REAL NOT NULL,
@@ -41,6 +42,9 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    cols = {r[1] for r in con.execute("PRAGMA table_info(fno_jobs)").fetchall()}
+    if "owner_account_id" not in cols:
+        con.execute("ALTER TABLE fno_jobs ADD COLUMN owner_account_id TEXT NOT NULL DEFAULT 'admin'")
     return con
 
 
@@ -73,7 +77,10 @@ def _prune_old_jobs(con: sqlite3.Connection) -> None:
     )
 
 
-def submit_fno_job(payload: dict[str, Any]) -> dict[str, Any]:
+def submit_fno_job(payload: dict[str, Any], *, owner_account_id: str) -> dict[str, Any]:
+    if not owner_account_id or not owner_account_id.strip():
+        raise ValueError("owner_account_id is required")
+    owner = owner_account_id.strip()
     job_id = uuid.uuid4().hex[:12]
     now_ts = time.time()
     cancel_ev = threading.Event()
@@ -82,8 +89,9 @@ def submit_fno_job(payload: dict[str, Any]) -> dict[str, Any]:
         con = _connect()
         try:
             con.execute(
-                "INSERT INTO fno_jobs VALUES (?, 'QUEUED', 0.0, ?, ?, ?, NULL, NULL)",
-                (job_id, now_ts, now_ts, json.dumps(payload)),
+                "INSERT INTO fno_jobs (job_id, owner_account_id, status, progress_pct, created_at, updated_at, payload_json, result_json, error_text) "
+                "VALUES (?, ?, 'QUEUED', 0.0, ?, ?, ?, NULL, NULL)",
+                (job_id, owner, now_ts, now_ts, json.dumps(payload)),
             )
             _prune_old_jobs(con)
             con.commit()
@@ -144,14 +152,19 @@ def submit_fno_job(payload: dict[str, Any]) -> dict[str, Any]:
             _CANCEL_FLAGS.pop(job_id, None)
 
     _EXECUTOR.submit(_run)
-    return {"ok": True, "job_id": job_id, "status": "QUEUED"}
+    return {"ok": True, "job_id": job_id, "owner_account_id": owner, "status": "QUEUED"}
 
 
-def get_fno_job(job_id: str) -> dict[str, Any] | None:
+def get_fno_job(
+    job_id: str,
+    *,
+    requester_account_id: str,
+    is_admin: bool = False,
+) -> dict[str, Any] | None:
     con = _connect()
     try:
         row = con.execute(
-            "SELECT job_id, status, progress_pct, created_at, updated_at, result_json, error_text "
+            "SELECT job_id, owner_account_id, status, progress_pct, created_at, updated_at, result_json, error_text "
             "FROM fno_jobs WHERE job_id = ?",
             (job_id,),
         ).fetchone()
@@ -159,25 +172,39 @@ def get_fno_job(job_id: str) -> dict[str, Any] | None:
         con.close()
     if not row:
         return None
+    owner = row[1]
+    if not is_admin and owner != requester_account_id:
+        raise PermissionError("Forbidden: cannot access another account's job")
     return {
         "ok": True,
         "job_id": row[0],
-        "status": row[1],
-        "progress_pct": float(row[2]),
-        "created_at": row[3],
-        "updated_at": row[4],
-        "result": json.loads(row[5]) if row[5] else None,
-        "error": row[6],
+        "owner_account_id": owner,
+        "status": row[2],
+        "progress_pct": float(row[3]),
+        "created_at": row[4],
+        "updated_at": row[5],
+        "result": json.loads(row[6]) if row[6] else None,
+        "error": row[7],
     }
 
 
-def cancel_fno_job(job_id: str) -> dict[str, Any]:
-    ev = _CANCEL_FLAGS.get(job_id)
-    if ev is not None:
-        ev.set()
+def cancel_fno_job(
+    job_id: str,
+    *,
+    requester_account_id: str,
+    is_admin: bool = False,
+) -> dict[str, Any] | None:
     with _LOCK:
         con = _connect()
         try:
+            row = con.execute("SELECT owner_account_id FROM fno_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if not row:
+                return None
+            if not is_admin and row[0] != requester_account_id:
+                raise PermissionError("Forbidden: cannot cancel another account's job")
+            ev = _CANCEL_FLAGS.get(job_id)
+            if ev is not None:
+                ev.set()
             con.execute(
                 "UPDATE fno_jobs SET status='CANCELLED', updated_at=? WHERE job_id=? AND status IN ('QUEUED','RUNNING')",
                 (time.time(), job_id),

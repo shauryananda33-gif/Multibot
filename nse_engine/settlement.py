@@ -57,15 +57,16 @@ def settle_option_at_expiry(
 
     turnover_buy = entry_px * qty if is_buy else intrinsic * qty
     turnover_sell = intrinsic * qty if is_buy else entry_px * qty
-    # Exercise STT applies on ITM intrinsic settlement value for exercised long/short positions
+    # Exercise STT applies ONLY to the option buyer (purchaser) on ITM exercise.
+    # Option writers (sellers) do not pay exercise STT at settlement.
     costs = calculate_options_costs(
         turnover_buy,
         turnover_sell,
         trade_date=expiry_date,
         symbol=symbol,
         orders=1 if not exercised else 2,
-        is_expiry_exercise=exercised,
-        settlement_value_turnover=(intrinsic * qty) if exercised else 0.0,
+        is_expiry_exercise=(exercised and is_buy),
+        settlement_value_turnover=(intrinsic * qty) if (exercised and is_buy) else 0.0,
         brokerage_plan=brokerage_plan,
     )
 

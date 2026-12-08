@@ -40,6 +40,23 @@ def test_otm_expiry_settlement_expires_worthless():
     assert res["gross_pnl"] == 80.0 * 65
 
 
+def test_seller_itm_settlement_pays_zero_exercise_stt():
+    res = settle_option_at_expiry(
+        symbol="NIFTY",
+        expiry_date="2026-06-30",
+        strike=24000,
+        option_type="CE",
+        side="SELL",
+        entry_px=150.0,
+        qty=65,
+        underlying_settle_override=24250.0,
+    )
+    assert res["ok"] is True
+    assert res["exercised"] is True
+    # Seller pays normal sell-side STT on entry premium (150*65*0.15%=14.62), NOT exercise STT on intrinsic (250*65*0.15%=24.38)
+    assert res["cost_breakdown"]["stt"] == round(150.0 * 65 * 0.0015, 2)
+
+
 def test_missing_underlying_settlement_fails_explicitly(tmp_path):
     res = settle_option_at_expiry(
         symbol="NIFTY",

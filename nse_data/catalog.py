@@ -601,6 +601,10 @@ def load_day_option_bars(
             FROM read_parquet('{op_sql}')
             WHERE CAST(trading_day AS VARCHAR) = ?
               AND ({_VALID_OHLC_EXPR}){strike_clause}
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY timestamp, strike, option_type
+                ORDER BY COALESCE(volume, -1) DESC, COALESCE(open_interest, -1) DESC, close DESC
+            ) = 1
             ORDER BY timestamp ASC
             """,
             params,

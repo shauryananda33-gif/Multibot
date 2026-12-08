@@ -242,6 +242,12 @@
       void prevBarsFromRight;
     }
 
+    async function authHeaders() {
+      let tok = "";
+      try { tok = sessionStorage.getItem("multibot_api_token") || ""; } catch {}
+      return tok ? { Authorization: `Bearer ${tok}` } : {};
+    }
+
     async function fetchCandles(beforeTs = null) {
       const qs = new URLSearchParams({
         symbol: state.symbol,
@@ -255,7 +261,7 @@
         qs.set("strike", String(state.strike));
         qs.set("option_type", state.optionType);
       }
-      const r = await fetch(`/api/chart/candles?${qs.toString()}`);
+      const r = await fetch(`/api/chart/candles?${qs.toString()}`, { headers: await authHeaders() });
       const d = await r.json();
       if (!d.ok) throw new Error(d.error || "Chart load failed");
       return d;
@@ -344,7 +350,7 @@
       const expSel = document.getElementById(`${wrapId}_exp`);
       if (!expSel) return;
       try {
-        const r = await fetch(`/api/fno/contracts?symbol=${encodeURIComponent(state.symbol)}`);
+        const r = await fetch(`/api/fno/contracts?symbol=${encodeURIComponent(state.symbol)}`, { headers: await authHeaders() });
         const d = await r.json();
         const exps = (d.expiries || []).slice(0, 60);
         expSel.innerHTML = exps.map((e) => `<option value="${e.expiry}">${e.expiry}</option>`).join("");
