@@ -6,6 +6,7 @@ Never modifies original Parquet files. Preserves CC-BY-NC-4.0 attribution.
 from __future__ import annotations
 
 import glob
+import logging
 import os
 import re
 from pathlib import Path
@@ -14,6 +15,8 @@ from typing import Any
 import duckdb
 
 from config import DATA_DIR
+
+logger = logging.getLogger(__name__)
 
 SUPPORTED_SYMBOLS: tuple[str, ...] = ("NIFTY", "BANKNIFTY", "SENSEX")
 
@@ -412,6 +415,12 @@ def query_chart_candles(
 
     pq_sql = str(parquet_path).replace("'", "''")
     oi_select = "CAST(LAST(open_interest ORDER BY timestamp) AS BIGINT)" if itype == "option" else "NULL::BIGINT"
+    partition_cols = (
+        "symbol, expiry, strike, option_type, trading_day, timestamp"
+        if itype == "option"
+        else "symbol, trading_day, timestamp"
+    )
+    oi_order = "COALESCE(open_interest, -1) DESC, " if itype == "option" else ""
 
     if tf_key == "1d":
         bucket_expr = "CAST(EPOCH(CAST(CAST(trading_day AS VARCHAR) || ' 09:15:00+05:30' AS TIMESTAMPTZ)) AS BIGINT)"
@@ -424,6 +433,20 @@ def query_chart_candles(
         ts_sec = "CAST(EPOCH(timestamp) AS BIGINT)"
         bucket_expr = f"({day_open} + FLOOR(GREATEST(0, {ts_sec} - {day_open}) / {tf_sec})::BIGINT * {tf_sec})"
 
+    audit_sql = f"""
+        SELECT
+            COALESCE(SUM(cnt - 1), 0)::BIGINT,
+            COALESCE(SUM(CASE WHEN cnt > 1 AND has_conflict THEN 1 ELSE 0 END), 0)::BIGINT
+        FROM (
+            SELECT COUNT(*) AS cnt,
+                   (MIN(open) != MAX(open) OR MIN(high) != MAX(high)
+                    OR MIN(low) != MAX(low) OR MIN(close) != MAX(close)) AS has_conflict
+            FROM read_parquet('{pq_sql}')
+            WHERE ({_VALID_OHLC_EXPR}){where_extra}
+            GROUP BY {partition_cols}
+        )
+    """
+
     cursor_clause = "WHERE bucket_ts < ?" if before_ts is not None else ""
     all_params = list(params)
     if before_ts is not None:
@@ -431,7 +454,17 @@ def query_chart_candles(
     all_params.append(lim + 1)
 
     sql = f"""
-        WITH agg AS (
+        WITH dedup AS (
+            SELECT *
+            FROM read_parquet('{pq_sql}')
+            WHERE ({_VALID_OHLC_EXPR}){where_extra}
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY {partition_cols}
+                ORDER BY COALESCE(volume, -1) DESC,
+                         {oi_order}close DESC, high DESC, low ASC, open DESC
+            ) = 1
+        ),
+        agg AS (
             SELECT
                 {bucket_expr} AS bucket_ts,
                 FIRST(open ORDER BY timestamp) AS open_px,
@@ -440,8 +473,7 @@ def query_chart_candles(
                 LAST(close ORDER BY timestamp) AS close_px,
                 SUM(COALESCE(volume, 0))::BIGINT AS vol_sum,
                 {oi_select} AS oi_last
-            FROM read_parquet('{pq_sql}')
-            WHERE ({_VALID_OHLC_EXPR}){where_extra}
+            FROM dedup
             GROUP BY 1
         )
         SELECT bucket_ts, open_px, high_px, low_px, close_px, vol_sum, oi_last
@@ -453,9 +485,18 @@ def query_chart_candles(
 
     con = open_duckdb(":memory:", read_only=False)
     try:
+        dup_row = con.execute(audit_sql, params).fetchone()
+        dup_removed = int(dup_row[0]) if dup_row else 0
+        conflict_dups = int(dup_row[1]) if dup_row else 0
         rows = con.execute(sql, all_params).fetchall()
     finally:
         con.close()
+
+    if conflict_dups > 0:
+        logger.warning(
+            "Conflicting OHLC duplicate 1m bars detected | symbol=%s type=%s expiry=%s strike=%s cp=%s conflicts=%d removed=%d",
+            sym, itype, expiry, strike, option_type, conflict_dups, dup_removed,
+        )
 
     has_more = len(rows) > lim
     sliced = rows[:lim]
@@ -488,6 +529,11 @@ def query_chart_candles(
         "has_more": has_more,
         "next_cursor": next_cursor,
         "session_anchor": "09:15:00+05:30",
+        "dedup_audit": {
+            "policy": "KEEP_HIGHEST_VOLUME_THEN_OI_THEN_CLOSE",
+            "duplicate_rows_removed": dup_removed,
+            "conflicting_ohlc_duplicates": conflict_dups,
+        },
         "provenance": dict(DATASET_PROVENANCE),
     }
 

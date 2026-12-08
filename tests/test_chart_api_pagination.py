@@ -218,3 +218,100 @@ def test_duplicate_timestamp_dedup_keeps_highest_volume(tmp_path):
     assert len(bars) == 1
     assert bars[0]["volume"] == 900
     assert bars[0]["close"] == 108.0
+
+
+def test_query_chart_candles_dedup_conflicts_contracts_agg_and_pagination(tmp_path, caplog):
+    fdir = tmp_path / "fno"
+    (fdir / "options" / "NIFTY").mkdir(parents=True)
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone = 'Asia/Kolkata'")
+    con.execute(
+        f"""
+        COPY (
+            -- 1. Exact duplicate at 09:15 (24000 CE): volume must stay 100, NOT 200
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   100.0 AS open, 105.0 AS high, 99.0 AS low, 102.0 AS close,
+                   100::BIGINT AS volume, 500::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   100.0 AS open, 105.0 AS high, 99.0 AS low, 102.0 AS close,
+                   100::BIGINT AS volume, 500::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            -- 2. Conflicting OHLC duplicate at 09:16 (24000 CE): highest volume (300) wins
+            SELECT TIMESTAMP '2026-06-30 09:16:00+05:30' AS timestamp,
+                   102.0 AS open, 106.0 AS high, 101.0 AS low, 104.0 AS close,
+                   50::BIGINT AS volume, 500::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            SELECT TIMESTAMP '2026-06-30 09:16:00+05:30' AS timestamp,
+                   103.0 AS open, 112.0 AS high, 100.0 AS low, 110.0 AS close,
+                   300::BIGINT AS volume, 600::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            -- 3. Next 5m bucket bar at 09:20 (24000 CE) for pagination test
+            SELECT TIMESTAMP '2026-06-30 09:20:00+05:30' AS timestamp,
+                   110.0 AS open, 115.0 AS high, 109.0 AS low, 114.0 AS close,
+                   200::BIGINT AS volume, 700::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            -- 4. Different contract (24000 PE) and different strike (24100 CE) at same 09:15 timestamp
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   200.0 AS open, 205.0 AS high, 195.0 AS low, 202.0 AS close,
+                   80::BIGINT AS volume, 400::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24000::INTEGER AS strike, 'PE' AS option_type, '2026-06-30' AS expiry
+            UNION ALL
+            SELECT TIMESTAMP '2026-06-30 09:15:00+05:30' AS timestamp,
+                   55.0 AS open, 58.0 AS high, 52.0 AS low, 56.0 AS close,
+                   90::BIGINT AS volume, 450::BIGINT AS open_interest,
+                   '2026-06-30' AS trading_day, 'NIFTY' AS symbol,
+                   24100::INTEGER AS strike, 'CE' AS option_type, '2026-06-30' AS expiry
+        ) TO '{fdir / "options" / "NIFTY" / "2026-06-30.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.close()
+
+    # Check 5m aggregated OHLC & volume after deduplication (09:15..09:16 -> vol 100 + 300 = 400; high=112, close=110)
+    with caplog.at_level("WARNING"):
+        res_5m = query_chart_candles(
+            symbol="NIFTY", instrument_type="option", expiry="2026-06-30", strike=24000, option_type="CE",
+            tf="5m", limit=1, fno_dir=str(fdir),
+        )
+    assert res_5m["dedup_audit"]["duplicate_rows_removed"] == 2
+    assert res_5m["dedup_audit"]["conflicting_ohlc_duplicates"] == 1
+    assert any("Conflicting OHLC duplicate" in r.message for r in caplog.records)
+    assert res_5m["has_more"] is True
+    assert res_5m["candles"][0]["close"] == 114.0
+
+    # Cursor page -> gets the 09:15 5m bucket cleanly
+    res_prev = query_chart_candles(
+        symbol="NIFTY", instrument_type="option", expiry="2026-06-30", strike=24000, option_type="CE",
+        tf="5m", before_ts=res_5m["next_cursor"], limit=1, fno_dir=str(fdir),
+    )
+    assert len(res_prev["candles"]) == 1
+    b0 = res_prev["candles"][0]
+    assert b0["open"] == 100.0
+    assert b0["high"] == 112.0
+    assert b0["low"] == 99.0
+    assert b0["close"] == 110.0
+    assert b0["volume"] == 400
+
+    # Different contract (24000 PE) and strike (24100 CE) at same timestamp remain isolated
+    pe = query_chart_candles(
+        symbol="NIFTY", instrument_type="option", expiry="2026-06-30", strike=24000, option_type="PE",
+        tf="1m", limit=5, fno_dir=str(fdir),
+    )
+    assert len(pe["candles"]) == 1 and pe["candles"][0]["close"] == 202.0 and pe["candles"][0]["volume"] == 80
+
+    ce_241 = query_chart_candles(
+        symbol="NIFTY", instrument_type="option", expiry="2026-06-30", strike=24100, option_type="CE",
+        tf="1m", limit=5, fno_dir=str(fdir),
+    )
+    assert len(ce_241["candles"]) == 1 and ce_241["candles"][0]["close"] == 56.0 and ce_241["candles"][0]["volume"] == 90
