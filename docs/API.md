@@ -782,5 +782,8 @@ liveness/keepalive endpoint, not a database-readiness probe.
 - `GET /api/chart/candles`: Same-origin read-only NSE `09:15 IST`-aligned spot & option contract candles (`before_ts` cursor, `limit <= 1000`).
 - `GET /api/fno/data-audit`: Same-origin read-only DuckDB/Parquet dataset provenance (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`), coverage, and quality audit.
 - `GET /api/fno/contracts`: Same-origin read-only expiry manifest lookup by symbol.
-- `POST /api/fno/jobs` & `DELETE /api/fno/jobs/<id>`: Admin-guarded (`ADMIN_API_TOKEN`) bounded background F&O backtest job submission & cancellation.
+- `POST /api/fno/jobs`, `GET /api/fno/jobs/<id>` & `DELETE /api/fno/jobs/<id>`: Authenticated (`ADMIN_API_TOKEN` **or** a per-account token from `MULTIBOT_API_TOKENS`), bounded background F&O backtest job submission, status polling and cancellation. Jobs are owned by the submitting account (`owner_account_id`); cross-account reads and cancellations return `403 FORBIDDEN`, unknown jobs return `404`. `DELETE` on a terminal job returns its actual status with `cancelled: false`.
+- `GET /api/builder/templates`: Same-origin read-only strategy-builder metadata (prebuilt + saved strategies, dataset coverage).
+- `POST /api/builder/run` & `POST /api/builder/save`: Admin-guarded (`ADMIN_API_TOKEN`). Futures requests fail closed with `422 DATA_UNAVAILABLE` because no dated futures dataset is present.
+- NSE backtest results include a `reconciliation` block (`trade_net_pnl`, `settlement_net_pnl`, `combined_net_pnl`, `metrics_net_pnl`, `capital_delta`, `unsettled_legs`, `reconciles`) and an `unsettled_legs` list. Expiry settlement is reported with `settlement_rule`, `settlement_is_proxy`, `settlement_ts` and `settlement_bar_epoch`.
 - `docs/NSE_DATA_TIME_CONTRACT.md`: Authoritative NSE Parquet timestamp normalization (`TZ_AWARE` -> UTC epoch internally, `Asia/Kolkata` display, `09:15-15:29 IST` regular session, `422` on ambiguous/invalid timestamps).

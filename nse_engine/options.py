@@ -32,17 +32,33 @@ _STATE_KEY = {"MISSING": "missing", "ZERO": "zero", "POSITIVE": "pos"}
 
 
 def _compute_metrics(trades: list[dict[str, Any]], settlements: list[dict[str, Any]], capital: float) -> dict[str, Any]:
-    combined = trades + [s for s in settlements if s.get("ok")]
+    """Compute metrics with explicit trade-level and day-level conventions.
+
+    ``wins``/``losses``/``win_rate``/``expectancy_inr``/``avg_win_inr``/
+    ``avg_loss_inr``/``profit_factor`` are **per closed record** (trade or settled leg).
+    ``day_*`` keys are the **per trading day** view used by the drawdown and breakdown
+    sections. The two conventions are reported separately and never mixed.
+    """
+    ok_settlements = [s for s in settlements if s.get("ok")]
+    combined = trades + ok_settlements
     all_pnls = [float(t["net_pnl"]) for t in combined]
+    settlement_failures = sum(1 for s in settlements if not s.get("ok"))
+    base_counts = {
+        "settled_legs": len(ok_settlements),
+        "settlement_failures": settlement_failures,
+    }
     if not all_pnls:
         return {
             "total_trades": 0, "trades": 0, "days_traded": 0, "settlement_events": len(settlements),
-            "wins": 0, "losses": 0, "win_rate": 0.0, "win_rate_pct": 0.0,
+            **base_counts,
+            "wins": 0, "losses": 0, "win_rate": 0.0, "win_rate_pct": 0.0, "trade_win_rate_pct": 0.0,
+            "day_win_rate_pct": 0.0,
             "net_pnl": 0.0, "net_pnl_inr": 0.0, "gross_pnl": 0.0,
             "total_costs": 0.0, "total_costs_inr": 0.0,
             "roi_pct": 0.0, "return_pct": 0.0,
             "max_drawdown": 0.0, "max_dd_pct": 0.0, "profit_factor": 0.0,
             "expectancy_inr": 0.0, "avg_win_inr": 0.0, "avg_loss_inr": 0.0,
+            "expectancy_per_day_inr": 0.0, "avg_day_win_inr": 0.0, "avg_day_loss_inr": 0.0,
         }
     by_day: dict[str, float] = defaultdict(float)
     for rec in combined:
@@ -63,17 +79,21 @@ def _compute_metrics(trades: list[dict[str, Any]], settlements: list[dict[str, A
         max_dd = max(max_dd, peak - eq)
     gp = sum(p for p in all_pnls if p > 0)
     gl = abs(sum(p for p in all_pnls if p < 0))
-    wr = round(len(day_wins) / max(1, len(day_pnls)) * 100, 1)
+    trade_wr = round(wins / max(1, len(all_pnls)) * 100, 1)
+    day_wr = round(len(day_wins) / max(1, len(day_pnls)) * 100, 1)
     roi = round(net / max(1.0, capital) * 100, 2)
     return {
         "total_trades": len(trades),
         "trades": len(trades),
         "days_traded": len(day_pnls),
         "settlement_events": len(settlements),
+        **base_counts,
         "wins": wins,
         "losses": losses,
-        "win_rate": wr,
-        "win_rate_pct": wr,
+        "win_rate": trade_wr,
+        "win_rate_pct": trade_wr,
+        "trade_win_rate_pct": trade_wr,
+        "day_win_rate_pct": day_wr,
         "gross_pnl": round(gross, 2),
         "total_costs": round(costs, 2),
         "total_costs_inr": round(costs, 2),
@@ -84,9 +104,12 @@ def _compute_metrics(trades: list[dict[str, Any]], settlements: list[dict[str, A
         "max_drawdown": round(max_dd, 2),
         "max_dd_pct": round(max_dd / max(1.0, capital) * 100, 2),
         "profit_factor": round(gp / gl, 2) if gl > 0 else (99.0 if gp > 0 else 0.0),
-        "expectancy_inr": round(net / max(1, len(day_pnls)), 2),
-        "avg_win_inr": round(sum(day_wins) / len(day_wins), 2) if day_wins else 0.0,
-        "avg_loss_inr": round(sum(day_losses) / len(day_losses), 2) if day_losses else 0.0,
+        "expectancy_inr": round(net / max(1, len(all_pnls)), 2),
+        "avg_win_inr": round(gp / wins, 2) if wins else 0.0,
+        "avg_loss_inr": round(sum(p for p in all_pnls if p <= 0) / losses, 2) if losses else 0.0,
+        "expectancy_per_day_inr": round(net / max(1, len(day_pnls)), 2),
+        "avg_day_win_inr": round(sum(day_wins) / len(day_wins), 2) if day_wins else 0.0,
+        "avg_day_loss_inr": round(sum(day_losses) / len(day_losses), 2) if day_losses else 0.0,
     }
 
 
@@ -130,10 +153,17 @@ def _select_expiry(expiries: list[dict[str, Any]], day: str, expiry_filter: str)
     if expiry_filter == "0dte":
         return next((e for e in cands if e["expiry"] == day), None)
     if expiry_filter == "monthly":
-        # Last expiry of that YYYY-MM
+        # Last expiry of the trade day's YYYY-MM; otherwise the last expiry of the
+        # next month that actually has data. Never the arbitrary farthest expiry.
         ym = day[:7]
-        m_cands = [e for e in cands if e["expiry"].startswith(ym)]
-        return m_cands[-1] if m_cands else cands[-1]
+        m_cands = [e for e in cands if e["expiry"][:7] == ym]
+        if m_cands:
+            return m_cands[-1]
+        later = [e for e in cands if e["expiry"][:7] > ym]
+        if later:
+            nxt_ym = later[0]["expiry"][:7]
+            return [e for e in later if e["expiry"][:7] == nxt_ym][-1]
+        return cands[-1]
     return cands[0]  # weekly / nearest
 
 
@@ -185,6 +215,7 @@ def run_options_backtest(
     trades: list[dict[str, Any]] = []
     settlements: list[dict[str, Any]] = []
     rejected_structures: list[dict[str, Any]] = []
+    unsettled_legs: list[dict[str, Any]] = []
     liq_stats = {"vol_missing": 0, "vol_zero": 0, "vol_pos": 0, "oi_missing": 0, "oi_zero": 0, "oi_pos": 0}
     days_sorted = sorted(spot_by_day.keys())
     realized_equity = capital
@@ -357,6 +388,24 @@ def run_options_backtest(
                     settle_rec["margin_required"] = req_margin
                     if settle_rec.get("ok"):
                         realized_equity += float(settle_rec["net_pnl"])
+                    else:
+                        # Never fabricate a settlement price or silently drop the leg.
+                        unsettled_legs.append({
+                            "date": day,
+                            "expiry": expiry,
+                            "leg": f"{lg['strike']}{lg['otype']}",
+                            "side": lg["side"],
+                            "qty": lg["qty"],
+                            "entry_px": round(lg["en_px"], 2),
+                            "reason": settle_rec.get("reason") or settle_rec.get("status"),
+                        })
+                        rejected_structures.append({
+                            "date": day,
+                            "expiry": expiry,
+                            "reason": f"SETTLEMENT_VALUE_UNAVAILABLE:{lg['strike']}{lg['otype']}",
+                            "settlement_reason": settle_rec.get("reason"),
+                            "settlement_rule": settle_rec.get("settlement_rule"),
+                        })
                     settlements.append(settle_rec)
                     continue
                 px = lg["last_close"] * (1.0 - slippage_pct) if lg["side"] == "BUY" else lg["last_close"] * (1.0 + slippage_pct)
@@ -404,6 +453,22 @@ def run_options_backtest(
     metrics = _compute_metrics(trades, settlements, capital)
     combined = trades + [s for s in settlements if s.get("ok")]
     wd_breakdown, mo_breakdown = _breakdowns(combined)
+    trade_net = round(sum(float(t["net_pnl"]) for t in trades), 2)
+    settle_net = round(sum(float(s["net_pnl"]) for s in settlements if s.get("ok")), 2)
+    combined_net = round(trade_net + settle_net, 2)
+    capital_delta = round(realized_equity - capital, 2)
+    reconciliation = {
+        "trade_net_pnl": trade_net,
+        "settlement_net_pnl": settle_net,
+        "combined_net_pnl": combined_net,
+        "metrics_net_pnl": metrics["net_pnl"],
+        "capital_delta": capital_delta,
+        "unsettled_legs": len(unsettled_legs),
+        "reconciles": (
+            abs(combined_net - capital_delta) < 0.01
+            and abs(combined_net - float(metrics["net_pnl"])) < 0.01
+        ),
+    }
     eq_curve = [{"time": start, "equity": round(capital, 2)}]
     running = capital
     for rec in sorted(combined, key=lambda x: str(x.get("date", ""))):
@@ -418,6 +483,8 @@ def run_options_backtest(
         "metrics": metrics,
         "trades": trades,
         "settlements": settlements,
+        "unsettled_legs": unsettled_legs,
+        "reconciliation": reconciliation,
         "rejected_structures": rejected_structures,
         "weekday_breakdown": wd_breakdown,
         "monthly_breakdown": mo_breakdown,
@@ -428,6 +495,7 @@ def run_options_backtest(
             "requested_end": end,
             "spot_days_covered": len(days_sorted),
             "rejected_structure_count": len(rejected_structures),
+            "unsettled_leg_count": len(unsettled_legs),
             "dataset_note": "Historical dataset ends Jul/Aug 2026 (non-current); sparse far-OTM strikes may trigger atomic rejections.",
         },
         "data_quality_and_liquidity": {
@@ -440,6 +508,11 @@ def run_options_backtest(
             "ending_available_capital": round(realized_equity, 2),
             "peak_margin_used": round(peak_margin_used, 2),
             "margin_rejections": margin_rejections,
+            "settlement_failures": metrics["settlement_failures"],
+            "margin_release_semantics": (
+                "MARGIN_CHECKED_ONCE_AT_ENTRY_AND_RELEASED_ON_FULL_POSITION_CLOSE: no mid-day "
+                "re-margin, no partial-leg margin release, no historical SPAN parameter files."
+            ),
             "is_approximation": True,
             "margin_model": "APPROXIMATE_SPAN_EXPOSURE_NO_HISTORICAL_SPAN_DATA",
             "disclaimer": MARGIN_MODEL_DISCLAIMER,

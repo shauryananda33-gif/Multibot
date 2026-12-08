@@ -17,7 +17,15 @@
 - `trading_day` (`YYYY-MM-DD`) is the authoritative exchange session date.
 - Every normalized timestamp's `Asia/Kolkata` calendar date must equal `trading_day`; mismatches are rejected and counted in `session_audit.date_mismatch_rows`.
 - **Regular NSE Session (`09:15-15:29 IST`)**: Only bars with `09:15:00 <= ts_ist < 15:30:00` are included in regular chart candles and intraday backtest bars. Pre-open (`< 09:15`, e.g., `09:07` ticks) and post-close (`>= 15:30`, e.g., `15:30`/`15:31` closing ticks) are excluded from chart bars and reported in `session_audit`.
-- Expiry-day official index settlement (`get_expiry_settlement_spot`) uses the final valid closing tick on `expiry_date` where `ist_day == trading_day`.
+- **Expiry settlement (`get_expiry_settlement_spot`)**: uses the **last bar whose IST timestamp is inside the regular session** (`09:15:00 <= ts_ist < 15:30:00`) on `expiry_date`, after removing duplicate `(trading_day, ts)` rows, rejecting rows whose IST date differs from `trading_day`, and rejecting invalid OHLC. Post-close ticks (`15:30`–`15:59`) are excluded.
+  - The dataset stores **no official exchange settlement/closing index value**, so the resolved value is always reported as an explicit proxy: `settlement_rule="LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"`, `settlement_is_proxy=true`, plus `settlement_ts`, `settlement_bar_epoch` and `duplicate_rows_removed`.
+  - When no eligible bar exists the resolver returns `available=false` with a typed `reason` (`SPOT_FILE_MISSING`, `DATE_NOT_IN_DATASET`, `TRADING_DAY_MISMATCH`, `NO_VALID_OHLC_ROWS`, `NO_REGULAR_SESSION_BAR`). Settlement then fails closed as `SETTLEMENT_VALUE_UNAVAILABLE`; no price is invented and no nearby candle is silently substituted.
+  - `underlying_settle_override` remains the supported path for real official settlement values (`settlement_rule="EXPLICIT_OVERRIDE"`, `settlement_is_proxy=false`).
+
+## 3a. Raw-row duplicate semantics
+- Part of the stored option dataset contains **exact duplicate 1-minute rows** (159 of 477 files; e.g. `NIFTY/2021-12-02.parquet` = 519,232 rows / 269,080 distinct).
+- Every query path (`query_chart_candles`, `load_spot_bars`, `load_day_option_bars`, `get_expiry_settlement_spot`) deduplicates on the full contract identity before aggregating, so volume is never double-counted.
+- `get_data_audit_summary()["row_count_semantics"]` states that manifest counts are raw-row counts and therefore include those duplicates.
 
 ## 4. Intraday, Daily & Weekly Bucketing
 - **Intraday (`1m, 3m, 5m, 15m, 30m, 1h`)**: Anchored to `09:15:00+05:30` of each `trading_day` (`1h` bars start at `09:15, 10:15, 11:15, 12:15, 13:15, 14:15, 15:15` IST).

@@ -1,4 +1,28 @@
-## 2026-11-29 (Session 5) — Premium Multibot UI Polish & Unified Controls
+## 2026-12-08 (Session 6) — NSE Backtest Closure: Expiry Settlement, Dedup & Reconciliation
+
+### Summary
+- **Expiry settlement corrected.** `get_expiry_settlement_spot()` previously used `ORDER BY ts_utc DESC LIMIT 1`, which selected the flat, zero-volume **after-hours** tick (e.g. `15:59`) instead of the regular-session close. It now selects the last bar with `09:15 <= ts_ist < 15:30` on the expiry `trading_day`, after deduplicating `(trading_day, ts)` rows, rejecting `trading_day`/IST-date mismatches and invalid OHLC. Measured corrections: NIFTY `2026-04-28` 23,995.70 → **24,016.50**; NIFTY `2026-06-30` 23,865.75 → **23,917.75**; BANKNIFTY `2026-06-30` 57,542.90 → **57,690.60**.
+- **Settlement is explicitly a proxy.** The dataset stores no official exchange settlement value, so results carry `settlement_rule="LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"`, `settlement_is_proxy=true`, `settlement_ts` and `settlement_bar_epoch`. Unavailable values fail closed with a typed `reason` (`SPOT_FILE_MISSING`, `DATE_NOT_IN_DATASET`, `TRADING_DAY_MISMATCH`, `NO_VALID_OHLC_ROWS`, `NO_REGULAR_SESSION_BAR`).
+- **Unsettled legs are no longer silently dropped.** They are recorded in `unsettled_legs`, surfaced as `SETTLEMENT_VALUE_UNAVAILABLE:<leg>` rejections, and counted in `metrics.settlement_failures` / `coverage_report.unsettled_leg_count`.
+- **Reconciliation block added** to every options backtest: `trade_net_pnl`, `settlement_net_pnl`, `combined_net_pnl`, `metrics_net_pnl`, `capital_delta`, `unsettled_legs`, `reconciles`.
+- **Metrics conventions separated.** `win_rate`/`expectancy_inr`/`avg_win_inr`/`avg_loss_inr`/`profit_factor` are now per closed record; day-level values are exposed as `day_win_rate_pct`, `expectancy_per_day_inr`, `avg_day_win_inr`, `avg_day_loss_inr`. Previously `win_rate` was day-level while `wins`/`losses` were trade-level.
+- **`monthly` expiry selection fixed** — no longer falls back to the arbitrary farthest expiry.
+- **`cancel_fno_job` returns the real terminal status** (`cancelled: false`) instead of a hard-coded `CANCELLED`.
+- **`/api/builder/templates` now same-origin guarded.**
+- **Duplicate raw 1-minute option rows quantified:** 159 of 477 option files contain exact duplicate rows (e.g. `NIFTY/2021-12-02.parquet` = 519,232 rows / 269,080 distinct). For `NIFTY 17500CE 2021-12-01`, raw volume 147,861,904 vs deduplicated 73,930,952 → **exactly 2.0× inflation**. All query paths deduplicate; `get_data_audit_summary()["row_count_semantics"]` now states that manifest counts are raw-row counts.
+- Docs updated: `docs/NSE_DATA_TIME_CONTRACT.md`, `docs/API.md`.
+
+### Verification
+- `ruff check .` → All checks passed.
+- `python -m compileall -q .` → exit 0.
+- `python -c 'import main, supabase_db'` → ok.
+- `TZ=UTC pytest` → full suite green (see CI run on branch `fix/nse-chart-time-contract`).
+- New tests: `tests/test_nse_expiry_settlement_rule.py` (13), `tests/test_nse_duplicate_rows.py` (5), `tests/test_nse_options_metrics.py` (7); extended `tests/test_nse_real_data_acceptance.py` (real-data settlement reconciliation for `2026-04-28` and `2026-06-30`, plus SENSEX out-of-coverage fail-closed).
+- Real-data E2E on the stored dataset: 9-day short straddle reconciles exactly (`-18,546.80` = trades = metrics = capital delta); 0DTE settlement `24100CE` OTM worthless + `24100PE` ITM 83.5 → net `+2,061.45`, reconciles; insufficient margin rejects at `311,205.29` vs `200,000`; missing leg rejects atomically; futures raises `DataUnavailableError`; peak RSS 199.8 MB.
+
+---
+
+
 
 ### Summary
 - Merged refined `design-lab/premium-multibot` frontend into `dashboard.html`, `styles.css`, and `app.js` (cache-buster `3.6.0.20261129.2`) without modifying trading logic, strategies, or APIs.

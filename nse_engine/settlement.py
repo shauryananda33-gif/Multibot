@@ -27,24 +27,34 @@ def settle_option_at_expiry(
     """Compute European expiry settlement and independent ledger record."""
     if underlying_settle_override is not None:
         settle_info = {
+            "available": True,
             "settlement_price": float(underlying_settle_override),
             "settlement_ts": f"{expiry_date} 15:30:00+05:30",
             "trading_day": expiry_date,
             "source": "override",
+            "settlement_rule": "EXPLICIT_OVERRIDE",
+            "settlement_is_proxy": False,
         }
     else:
         settle_info = get_expiry_settlement_spot(symbol, expiry_date, fno_dir=fno_dir)
 
-    if settle_info is None:
+    if not settle_info or not settle_info.get("available", True):
+        reason = (settle_info or {}).get("reason") or "SETTLEMENT_VALUE_UNAVAILABLE"
         return {
             "ok": False,
             "status": "SETTLEMENT_VALUE_UNAVAILABLE",
+            "reason": reason,
             "record_type": "EXPIRY_SETTLEMENT",
             "symbol": symbol,
             "expiry": expiry_date,
             "strike": strike,
             "option_type": option_type,
-            "error": f"Underlying settlement value unavailable for {symbol} on {expiry_date}.",
+            "settlement_rule": (settle_info or {}).get("settlement_rule"),
+            "settlement_source": (settle_info or {}).get("source"),
+            "error": (
+                f"Underlying settlement value unavailable for {symbol} on {expiry_date} "
+                f"(reason={reason})."
+            ),
         }
 
     spot_settle = float(settle_info["settlement_price"])
@@ -90,4 +100,8 @@ def settle_option_at_expiry(
         "net_pnl": round(gross - costs["total_cost"], 2),
         "settlement_source": settle_info["source"],
         "settlement_ts": settle_info["settlement_ts"],
+        "settlement_rule": settle_info.get("settlement_rule"),
+        "settlement_is_proxy": bool(settle_info.get("settlement_is_proxy", False)),
+        "settlement_bar_epoch": settle_info.get("settlement_bar_epoch"),
+        "settlement_duplicate_rows_removed": int(settle_info.get("duplicate_rows_removed") or 0),
     }

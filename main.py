@@ -1196,6 +1196,8 @@ def build_app():
             except Exception as exc:
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
         if path=="/api/builder/templates":
+            guard=_config_endpoint_guard(env,start)
+            if guard is not None: return guard
             try:
                 import fno_builder
                 return _json_response(start,fno_builder.get_builder_metadata(),env=env)

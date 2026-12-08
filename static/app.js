@@ -1086,7 +1086,7 @@ async function runBuilderTest() {
         <div style="margin-top:8px">${renderPayoffSvg(res.payoff_preview)}</div>
       </div>
       <div class="pane-section boxed" style="margin-bottom:12px">
-        <div class="sec-head"><b>Equity Curve (Permanent Dark TV)</b><small>Expectancy ${inr(m.expectancy_inr||0)}/day · Avg Win ${inr(m.avg_win_inr||0)} · Avg Loss ${inr(m.avg_loss_inr||0)}</small></div>
+        <div class="sec-head"><b>Equity Curve (Permanent Dark TV)</b><small>Expectancy ${inr(m.expectancy_per_day_inr||0)}/day · Avg Day Win ${inr(m.avg_day_win_inr||0)} · Avg Day Loss ${inr(m.avg_day_loss_inr||0)} · Trade WR ${Number(m.trade_win_rate_pct||0).toFixed(1)}%</small></div>
         <div id="bldChartWrap" style="width:100%;height:260px;margin-top:8px;background:#131722;border-radius:6px"></div>
       </div>
       <div class="bt-split" style="margin-bottom:12px">

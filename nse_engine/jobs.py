@@ -197,11 +197,14 @@ def cancel_fno_job(
     with _LOCK:
         con = _connect()
         try:
-            row = con.execute("SELECT owner_account_id FROM fno_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            row = con.execute("SELECT owner_account_id, status FROM fno_jobs WHERE job_id = ?", (job_id,)).fetchone()
             if not row:
                 return None
             if not is_admin and row[0] != requester_account_id:
                 raise PermissionError("Forbidden: cannot cancel another account's job")
+            current = str(row[1])
+            if current not in ("QUEUED", "RUNNING"):
+                return {"ok": True, "job_id": job_id, "status": current, "cancelled": False}
             ev = _CANCEL_FLAGS.get(job_id)
             if ev is not None:
                 ev.set()
@@ -212,4 +215,4 @@ def cancel_fno_job(
             con.commit()
         finally:
             con.close()
-    return {"ok": True, "job_id": job_id, "status": "CANCELLED"}
+    return {"ok": True, "job_id": job_id, "status": "CANCELLED", "cancelled": True}

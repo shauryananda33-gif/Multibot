@@ -182,7 +182,17 @@ def test_chart_and_jobs_http_auth_and_cross_account_isolation(monkeypatch, tmp_p
         "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer admin-tok-999", "wsgi.input": io.BytesIO(b""),
     }, start)))
     assert captured["status"].startswith("200")
-    assert res_adm["status"] == "CANCELLED"
+    # The response must report the job's real state, never a hard-coded CANCELLED.
+    assert res_adm["ok"] is True
+    assert res_adm["status"] in ("CANCELLED", "FAILED")
+    assert res_adm["cancelled"] is (res_adm["status"] == "CANCELLED")
+
+    res_after = json.loads(b"".join(app({
+        "PATH_INFO": f"/api/fno/jobs/{job_id}", "QUERY_STRING": "", "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000", "HTTP_AUTHORIZATION": "Bearer admin-tok-999", "wsgi.input": io.BytesIO(b""),
+    }, start)))
+    assert captured["status"].startswith("200")
+    assert res_after["status"] == res_adm["status"]
 
 
 def test_duplicate_timestamp_dedup_keeps_highest_volume(tmp_path):

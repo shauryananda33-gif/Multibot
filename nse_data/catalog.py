@@ -71,6 +71,19 @@ _INVALID_REASON_EXPR = (
 _SAFE_SYMBOL_RE = re.compile(r"^[A-Z0-9_-]{2,20}$")
 _SAFE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+# Expiry settlement contract.
+# The stored dataset carries no official exchange settlement/closing value, only
+# 1-minute index OHLC. Settlement therefore uses the last bar whose IST timestamp
+# falls inside the regular session [09:15, 15:30). The result is always labelled
+# as a proxy and never presented as the official closing index value.
+SETTLEMENT_RULE = "LAST_REGULAR_SESSION_BAR_CLOSE_15_29_IST"
+SETTLEMENT_IS_PROXY = True
+SETTLEMENT_PROXY_NOTE = (
+    "Dataset contains 1-minute index OHLC only; no official NSE/BSE settlement or "
+    "closing index value is stored. This value is the last regular-session bar close "
+    "and is an explicit proxy, not the official settlement price."
+)
+
 
 def default_fno_dir() -> Path:
     return Path(os.getenv("MULTIBOT_FNO_DIR") or (DATA_DIR / "fno"))
@@ -332,6 +345,16 @@ def get_data_audit_summary(
         "quarantine_by_reason": [
             {"symbol": r[0], "reason": r[1], "count": int(r[2])} for r in q_rows
         ],
+        "row_count_semantics": {
+            "basis": "RAW_PARQUET_ROWS",
+            "exact_duplicate_rows_included": True,
+            "note": (
+                "Manifest row_count and volume/OI state counts are computed over raw Parquet "
+                "rows and therefore include exact duplicate 1-minute records present in part "
+                "of the dataset. Query paths (query_chart_candles, load_spot_bars, "
+                "load_day_option_bars, get_expiry_settlement_spot) deduplicate before use."
+            ),
+        },
         "catalog_size_mb": round(cpath.stat().st_size / (1024 * 1024), 2),
     }
 
@@ -624,13 +647,36 @@ def get_expiry_settlement_spot(
     *,
     fno_dir: str | Path | None = None,
     naive_convention: SourceTimeConvention | None = None,
-) -> dict[str, Any] | None:
-    """Resolve official expiry-day underlying index closing value from spot Parquet."""
+) -> dict[str, Any]:
+    """Resolve the expiry-day underlying value under the documented session rule.
+
+    Rule (`SETTLEMENT_RULE`): the last bar on `expiry_date` whose IST timestamp is
+    inside the regular session ``[09:15:00, 15:30:00)``, after removing duplicate
+    ``(trading_day, ts)`` rows and rejecting rows whose IST date differs from
+    ``trading_day`` or whose OHLC is invalid.
+
+    Post-close ticks (``15:30``-``15:59``) are deliberately excluded: they are flat,
+    zero-volume after-hours rows present on nearly every trading day.
+
+    The returned value is an explicit proxy (``settlement_is_proxy=True``) because the
+    dataset stores no official exchange settlement price. When no eligible bar exists the
+    result carries ``available=False`` and a typed ``reason``
+    (``SPOT_FILE_MISSING``, ``DATE_NOT_IN_DATASET``, ``TRADING_DAY_MISMATCH``,
+    ``NO_VALID_OHLC_ROWS``, ``NO_REGULAR_SESSION_BAR``); no price is invented.
+    """
     sym = symbol.strip().upper()
     fdir = Path(fno_dir) if fno_dir else default_fno_dir()
     sp = fdir / "index" / f"{sym}.parquet"
+    base: dict[str, Any] = {
+        "symbol": sym,
+        "expiry": expiry_date,
+        "source": f"index/{sym}.parquet",
+        "settlement_rule": SETTLEMENT_RULE,
+        "settlement_is_proxy": SETTLEMENT_IS_PROXY,
+        "settlement_note": SETTLEMENT_PROXY_NOTE,
+    }
     if not sp.exists():
-        return None
+        return {**base, "available": False, "reason": "SPOT_FILE_MISSING"}
     sp_sql = str(sp).replace("'", "''")
     con = open_duckdb(":memory:", read_only=False)
     try:
@@ -639,29 +685,90 @@ def get_expiry_settlement_spot(
         )
         ts_utc = tcontract.ts_utc_sql
         ist_day = ist_trading_day_sql(ts_utc)
+        s_open = session_open_utc_sql("CAST(trading_day AS VARCHAR)")
+        s_close = session_close_utc_sql("CAST(trading_day AS VARCHAR)")
         row = con.execute(
             f"""
-            SELECT close,
-                   STRFTIME({ts_utc} AT TIME ZONE 'Asia/Kolkata', '%Y-%m-%d %H:%M:%S+05:30'),
-                   CAST(trading_day AS VARCHAR)
-            FROM read_parquet('{sp_sql}')
-            WHERE CAST(trading_day AS VARCHAR) = ?
-              AND ({ist_day} = CAST(trading_day AS VARCHAR))
-              AND ({_VALID_OHLC_EXPR})
-            ORDER BY {ts_utc} DESC
-            LIMIT 1
+            WITH scoped AS (
+                SELECT close, {ts_utc} AS ts_utc, CAST(trading_day AS VARCHAR) AS trading_day
+                FROM read_parquet('{sp_sql}')
+                WHERE CAST(trading_day AS VARCHAR) = ?
+                  AND ({ist_day} = CAST(trading_day AS VARCHAR))
+                  AND ({_VALID_OHLC_EXPR})
+            ),
+            sessioned AS (
+                SELECT *, {s_open} AS s_open_utc, {s_close} AS s_close_utc FROM scoped
+            ),
+            dedup AS (
+                SELECT * FROM sessioned
+                QUALIFY ROW_NUMBER() OVER (
+                    PARTITION BY trading_day, ts_utc
+                    ORDER BY close DESC
+                ) = 1
+            )
+            SELECT
+                (SELECT COUNT(*) FROM read_parquet('{sp_sql}')
+                   WHERE CAST(trading_day AS VARCHAR) = ?)::BIGINT,
+                (SELECT COUNT(*) FROM read_parquet('{sp_sql}')
+                   WHERE CAST(trading_day AS VARCHAR) = ?
+                     AND ({ist_day} != CAST(trading_day AS VARCHAR)))::BIGINT,
+                (SELECT COUNT(*) FROM scoped)::BIGINT,
+                (SELECT COUNT(*) FROM dedup WHERE ts_utc >= s_open_utc AND ts_utc < s_close_utc)::BIGINT,
+                (SELECT COUNT(*) FROM dedup WHERE ts_utc < s_open_utc)::BIGINT,
+                (SELECT COUNT(*) FROM dedup WHERE ts_utc >= s_close_utc)::BIGINT,
+                (SELECT COUNT(*) FROM sessioned) - (SELECT COUNT(*) FROM dedup),
+                (SELECT close FROM dedup
+                   WHERE ts_utc >= s_open_utc AND ts_utc < s_close_utc
+                   ORDER BY ts_utc DESC LIMIT 1),
+                (SELECT STRFTIME(ts_utc AT TIME ZONE 'Asia/Kolkata', '%Y-%m-%d %H:%M:%S+05:30')
+                   FROM dedup
+                   WHERE ts_utc >= s_open_utc AND ts_utc < s_close_utc
+                   ORDER BY ts_utc DESC LIMIT 1),
+                (SELECT CAST(EPOCH(ts_utc) AS BIGINT) FROM dedup
+                   WHERE ts_utc >= s_open_utc AND ts_utc < s_close_utc
+                   ORDER BY ts_utc DESC LIMIT 1)
             """,
-            [expiry_date],
+            [expiry_date, expiry_date, expiry_date],
         ).fetchone()
     finally:
         con.close()
-    if not row:
-        return None
+
+    date_rows = int(row[0]) if row else 0
+    mismatch_rows = int(row[1]) if row else 0
+    valid_rows = int(row[2]) if row else 0
+    in_session_rows = int(row[3]) if row else 0
+    pre_session_rows = int(row[4]) if row else 0
+    post_session_rows = int(row[5]) if row else 0
+    dup_removed = int(row[6]) if row else 0
+    close_px = row[7] if row else None
+    bar_ts = row[8] if row else None
+    bar_epoch = row[9] if row else None
+
+    diagnostics = {
+        "date_rows": date_rows,
+        "trading_day_mismatch_rows": mismatch_rows,
+        "valid_rows": valid_rows,
+        "in_session_rows": in_session_rows,
+        "pre_session_rows": pre_session_rows,
+        "post_session_rows": post_session_rows,
+        "duplicate_rows_removed": dup_removed,
+    }
+    if date_rows == 0:
+        return {**base, **diagnostics, "available": False, "reason": "DATE_NOT_IN_DATASET"}
+    if mismatch_rows == date_rows:
+        return {**base, **diagnostics, "available": False, "reason": "TRADING_DAY_MISMATCH"}
+    if valid_rows == 0:
+        return {**base, **diagnostics, "available": False, "reason": "NO_VALID_OHLC_ROWS"}
+    if close_px is None or in_session_rows == 0:
+        return {**base, **diagnostics, "available": False, "reason": "NO_REGULAR_SESSION_BAR"}
     return {
-        "settlement_price": float(row[0]),
-        "settlement_ts": str(row[1]),
-        "trading_day": str(row[2]),
-        "source": f"index/{sym}.parquet",
+        **base,
+        **diagnostics,
+        "available": True,
+        "settlement_price": float(close_px),
+        "settlement_ts": str(bar_ts),
+        "settlement_bar_epoch": int(bar_epoch) if bar_epoch is not None else None,
+        "trading_day": expiry_date,
     }
 
 
