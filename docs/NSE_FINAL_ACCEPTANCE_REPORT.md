@@ -237,10 +237,10 @@ ruff check .                          -> All checks passed!
 python -m compileall -q .             -> exit 0
 python -c 'import main, supabase_db'  -> imports ok
 node --check static/app.js            -> exit 0 (node v26.14.0)
-pytest (3.12)                         -> 634 collected, 0 failed, 0 errors, 2 skipped
+pytest (3.12)                         -> 635 collected, 0 failed, 0 errors, 2 skipped
 ```
 
-JUnit: `tests="634" failures="0" errors="0" skipped="2"`.
+JUnit: `tests="635" failures="0" errors="0" skipped="2"` (67.998 s).
 
 ### 5.2 CI
 
@@ -251,11 +251,11 @@ import checks, full pytest and the PostgreSQL migration/adapter suite. See §7 f
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/test_nse_expiry_settlement_rule.py` | 14 | closing bar, after-hours ignored, fallback + flag, no-session-bar, invalid OHLC, trading-day mismatch, absent date, missing file, ledger propagation, typed unavailable reason, override, symbol-agnostic |
+| `tests/test_nse_expiry_settlement_rule.py` | 15 | closing bar, after-hours ignored, fallback + flag, session-close-bar-not-fallback, no-session-bar, invalid OHLC, trading-day mismatch, absent date, missing file, ledger propagation, typed unavailable reason, override, symbol-agnostic |
 | `tests/test_nse_duplicate_rows.py` | 5 | exact duplicates, conflicting duplicates, strike/CE/PE separation, pagination stability, `load_day_option_bars` |
-| `tests/test_nse_options_metrics.py` | 7 | metric conventions, monthly selection, reconciliation identity, unsettled-leg surfacing, disclosure block |
+| `tests/test_nse_options_metrics.py` | 6 | metric conventions, monthly selection, reconciliation identity, unsettled-leg surfacing, disclosure block |
 | `tests/test_nse_time_contract.py` | 6 | tz-aware/naive contract, session bounds, weekly anchoring, host-TZ independence |
-| `tests/test_nse_real_data_acceptance.py` | 5 | real spot/option time contract, real settlement reconciliation (2 expiries), SENSEX out-of-coverage fail-closed |
+| `tests/test_nse_real_data_acceptance.py` | 4 | real spot/option time contract, real settlement reconciliation (2 expiries), SENSEX out-of-coverage fail-closed |
 | `tests/test_nse_margin.py`, `test_nse_execution_atomicity.py`, `test_nse_settlement.py`, `test_nse_cost_model.py`, `test_nse_contract_specs.py`, `test_chart_api_pagination.py` | — | margin gate, atomic multi-leg, settlement maths, cost regimes, lot sizes, chart pagination/auth |
 
 ### 5.4 Real-data acceptance (stored dataset only)
@@ -289,10 +289,17 @@ import checks, full pytest and the PostgreSQL migration/adapter suite. See §7 f
 | Item | Value |
 |---|---|
 | Branch | `fix/nse-chart-time-contract` |
-| Final commit | see the delivery message accompanying this report (SHA recorded there) |
+| Final implementation commit (code + docs) | `6b21dd4e3e4e51fe4676e55866a2f34857f0b136` |
 | Parent | `673aed5e5f6c4f2f74dd27f9791fe4c87f600f95` |
 | `origin/main` | `1c1899c1171def2266db335c1eda8c1d5eb1066a` — **not merged** |
-| CI | see the delivery message (run URL + conclusion) |
+| CI run | `48098400952` — **success** |
+| CI jobs | `test (3.11)` success · `test (3.12)` success |
+| CI URL | https://github.com/shauryananda33-gif/Multibot/actions/runs/48098400952 |
+
+> [!NOTE]
+> §7 was completed in a **docs-only follow-up commit** made after CI for `6b21dd4` passed. That
+> follow-up changes no code, no test and no configuration; it only fills in this table. The
+> code-bearing commit for this delivery is `6b21dd4e3e4e51fe4676e55866a2f34857f0b136`.
 
 ---
 
