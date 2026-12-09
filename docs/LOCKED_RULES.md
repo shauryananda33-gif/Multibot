@@ -242,11 +242,12 @@ The count (3) and each name/version are asserted against the live registry by
 | Standby behavior | Dashboard may serve; scanner, monitor, reminders and Telegram polling remain stopped |
 | Deployment database | `SUPABASE_DB_URL` session pooler required; deployed local-SQLite fallback is refused |
 | Startup order | `main.py` only; `startup.py` is a compatibility wrapper |
-| Auth | No user login. Protected dashboard, diagnostics, calendar, news, backtest, settings and notification APIs enforce same-origin checks and require `DASHBOARD_API_TOKEN` (401 `ADMIN_TOKEN_REQUIRED`, `X-Admin-Token` or `Bearer`). Public `/ping` and `/api/health` expose only liveness/keepalive facts. |
+| Auth | Operator login at `/login` (scrypt password hashes, server-side revocable sessions in `data/multibot_auth.db`, CLI `python -m multibot_auth`). Dashboard, diagnostics, backtest, settings, notifications and builder APIs require an operator session or a machine token (`ADMIN_API_TOKEN` and/or `DASHBOARD_API_TOKEN`, `X-Admin-Token` or `Bearer`). `/api/calendar` and `/api/news` remain public market feeds; `/ping` and `/api/health` expose only liveness/keepalive facts. |
 | Keepalive | External cron every 10 min; `/api/health` reports `OK` ≤ 15 min, else `STALE` |
 | Python | `>=3.11`; CI uses 3.12 |
 | Dependencies | `pandas>=2.2,<3`, `yfinance>=0.2.50,<1`, `requests>=2.31,<3`, `beautifulsoup4>=4.12,<5`, `libsql==0.1.11` (legacy compatibility only; not the production database) |
 | Version | `release_notes.APP_VERSION`, mirrored to `pyproject.toml`, `MANIFEST.txt`, `README.md`, `WHATS_NEW.md` |
+| Static assets | `dashboard.html`/`login.html` are served `no-store`; JS/CSS are served `no-cache` and referenced as `?v=<APP_VERSION>.<build>`. Bump that token in `static/dashboard.html` whenever an asset changes. |
 
 `main.py` is the sole runtime entrypoint on AIC Cloud and Render. The process must acquire the database-backed primary lease before starting any worker that can scan, monitor or deliver. A standby process must not poll Telegram or run trading jobs. Lease renewal failure is fail-closed: stop workers and release ownership when possible. SIGTERM/SIGINT must set the shared stop event and release the lease. `startup.py` is only a compatibility wrapper and must never send an independent announcement.
 

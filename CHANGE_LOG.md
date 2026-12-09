@@ -1,3 +1,19 @@
+## 2026-12-09 (Session 7) — Operator Login, Builder Margin Default & Asset Cache Correctness
+
+### Summary
+- **Real operator login replaced the shared admin token.** `multibot_auth.py` stores users in SQLite (`data/multibot_auth.db`) with `hashlib.scrypt` hashes and issues server-side revocable session cookies (`mb_session`, HttpOnly, SameSite=Lax, `Secure` behind TLS, 12 h / 30 d with `remember`). Endpoints: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`; pages: `/login`. `authenticate()` rate-limits 6 failures per 900 s per `username|ip`. Operator management via `python -m multibot_auth create|set-password|disable|enable|delete|list`.
+- **Token name drift fixed.** `main.py` read `ADMIN_API_TOKEN` while `.env` defined `DASHBOARD_API_TOKEN`, so the expected value was empty and every guarded request failed 401. The guard now accepts an operator session or either token name, and machine tokens stay available for OpenAlgo/scripts.
+- **Builder backtest no longer rejects silently.** The engine default capital (₹200,000) is below a NIFTY short straddle margin requirement (₹321,218.95), so every session was rejected. The Builder now exposes a Trading Capital field (default ₹500,000) and reports `rejected_structures` with `required_margin` vs `available_capital`.
+- **Empty saved strategies rejected.** `save_custom_strategy` refuses a strategy with no legs or a blank name; `delete_custom_strategy` and `purge_empty_strategies` added. 22 previously stored `custom_<epoch>` entries (all legless, created by empty POSTs) were purged.
+- **Static assets never serve stale code.** `dashboard.html`/`login.html` are `no-store`; JS/CSS are `no-cache` instead of `max-age=3600`. The asset build token was still `3.6.0.20261129.2` after the login change, so browsers kept the pre-fix `app.js` (no `capital` field in the builder payload) and the backtest fell back to the ₹200,000 engine default. Token bumped to `3.6.0.20261209.1`; `tests/test_main.py` now fails if the token's version prefix does not match `release_notes.APP_VERSION`.
+
+### Verification
+- `ruff check .` clean; `pytest` 663 passed, 0 failed, 2 skipped (Python 3.12 on the Oracle ARM64 host); CI on `.github/workflows` for `f9264a4` green on Python 3.11 and 3.12.
+- Live matrix: anonymous `/dashboard` → `/login?next=%2Fdashboard`; signed-in `/api/dashboard`, `/api/settings`, `/api/builder/templates`, `/api/backtest/range` → 200; logout revokes the session server-side.
+- Builder evidence: `9:20 Short Straddle`, 2026-04-01→2026-07-02, capital ₹500,000 → 49 days, 98 legs, 7 atomic skips (`REJECTED_MISSING_LEG`); at ₹200,000 → 0 days, 56 rejections (`REJECTED_INSUFFICIENT_MARGIN`, need ₹321,218.95).
+
+---
+
 ## 2026-12-08 (Session 6) — NSE Backtest Closure: Expiry Settlement, Dedup & Reconciliation
 
 ### Summary

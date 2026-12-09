@@ -1509,11 +1509,13 @@ def build_app():
             name,typ=files[path]
             try: body=open(os.path.join(root,name),"rb").read()
             except OSError: start("404 Not Found",[("Content-Type","text/plain")]); return [b"Not found"]
-            if path in ("/","/dashboard","/sw.js"):
+            if path in ("/","/sw.js") or name.endswith(".html"):
                 cache_control="no-store"
+            elif typ.startswith(("text/javascript", "application/javascript", "text/css")):
+                # JS/CSS carry a build token in dashboard.html, but a deploy that
+                # forgets to bump it must revalidate instead of serving stale code.
+                cache_control="no-cache"
             else:
-                # JS/CSS URLs carry a build-specific query token in dashboard.html.
-                # Cache for an hour to save bandwidth; each deploy changes that token.
                 cache_control="public, max-age=3600"
             return _send_compressed(env,start,"200 OK",[("Content-Type",typ),("Cache-Control",cache_control)],body)
         start("404 Not Found",[("Content-Type","text/plain")]); return [b"Not found"]

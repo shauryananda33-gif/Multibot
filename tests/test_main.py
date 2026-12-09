@@ -4,6 +4,7 @@ import json
 import pytest
 
 import main
+import release_notes
 
 TEST_TOKEN = "test-admin-token"
 
@@ -83,7 +84,12 @@ def test_registry_is_strategy_driven():
 
 
 
-def test_static_javascript_and_css_assets_are_cached_by_versioned_url():
+def test_static_javascript_and_css_assets_revalidate_by_versioned_url():
+    """Assets must never be served from cache without asking the server.
+
+    They are referenced with a build token, but a deploy that forgets to bump
+    the token previously left browsers running stale JS for up to an hour.
+    """
     app = main.build_app()
     for path in ("/app.js", "/styles.css", "/foundation.css", "/appearance-overrides.css"):
         captured = {}
@@ -93,23 +99,25 @@ def test_static_javascript_and_css_assets_are_cached_by_versioned_url():
             "wsgi.input": io.BytesIO(b""),
         }, lambda status, headers: captured.update(status=status, headers=dict(headers))))
         assert captured["status"] == "200 OK"
-        assert captured["headers"]["Cache-Control"] == "public, max-age=3600"
+        assert captured["headers"]["Cache-Control"] == "no-cache"
         assert body
 
 
 def test_static_html_is_never_cached():
     app = main.build_app()
-    captured = {}
-    body = b"".join(app({
-        "PATH_INFO": "/", "REQUEST_METHOD": "GET",
-        "HTTP_HOST": "localhost:3000", "CONTENT_LENGTH": "0",
-        "wsgi.input": io.BytesIO(b""),
-    }, lambda status, headers: captured.update(status=status, headers=dict(headers))))
-    assert captured["status"] == "200 OK"
-    assert captured["headers"]["Cache-Control"] == "no-store"
-    html = body.decode("utf-8")
-    assert "v=3.6.0.20261129.2" in html
-    assert body
+    for page in ("/", "/login"):
+        captured = {}
+        body = b"".join(app({
+            "PATH_INFO": page, "REQUEST_METHOD": "GET",
+            "HTTP_HOST": "localhost:3000", "CONTENT_LENGTH": "0",
+            "wsgi.input": io.BytesIO(b""),
+        }, lambda status, headers: captured.update(status=status, headers=dict(headers))))
+        assert captured["status"] == "200 OK"
+        assert captured["headers"]["Cache-Control"] == "no-store"
+        if page == "/":
+            # The dashboard references every asset with the current build token.
+            assert f"v={release_notes.APP_VERSION}.20261209.1" in body.decode("utf-8")
+        assert body
 
 
 def test_ping_contract_exists():
