@@ -1,10 +1,26 @@
 import io
 import json
 
+import pytest
+
 import main
 
+TEST_TOKEN = "test-admin-token"
 
-def _call(method, path, *, origin=None, host="localhost:3000", forwarded=None, body=b""):
+
+@pytest.fixture(autouse=True)
+def _machine_token(monkeypatch):
+    """Every test in this module presents a machine token unless it opts out.
+
+    The dashboard data APIs are operator-only, so a raw request is expected to
+    be rejected; tests that exercise the handler itself authenticate first.
+    """
+    monkeypatch.setenv("ADMIN_API_TOKEN", TEST_TOKEN)
+    monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
+
+
+def _call(method, path, *, origin=None, host="localhost:3000", forwarded=None, body=b"",
+          authenticated=True):
     """Drive the real WSGI app with a crafted request."""
     app = main.build_app()
     env = {
@@ -13,6 +29,8 @@ def _call(method, path, *, origin=None, host="localhost:3000", forwarded=None, b
         "wsgi.errors": io.StringIO(), "wsgi.url_scheme": "http",
         "SERVER_NAME": "localhost", "SERVER_PORT": "3000",
     }
+    if authenticated:
+        env["HTTP_X_ADMIN_TOKEN"] = TEST_TOKEN
     if origin is not None:
         env["HTTP_ORIGIN"] = origin
     if forwarded is not None:
@@ -34,7 +52,7 @@ def _call_dashboard_with_headers(if_none_match=None):
         "HTTP_HOST": "localhost:3000", "CONTENT_LENGTH": "0",
         "wsgi.input": io.BytesIO(b""), "wsgi.errors": io.StringIO(),
         "wsgi.url_scheme": "http", "SERVER_NAME": "localhost",
-        "SERVER_PORT": "3000",
+        "SERVER_PORT": "3000", "HTTP_X_ADMIN_TOKEN": TEST_TOKEN,
     }
     if if_none_match is not None:
         env["HTTP_IF_NONE_MATCH"] = if_none_match
@@ -100,9 +118,18 @@ def test_ping_contract_exists():
 
 # --- configuration endpoint protection ----------------------------------
 
-def test_dashboard_read_apis_are_public_and_configuration_is_read_only():
-    for path in ("/api/dashboard", "/api/diagnostics/sweep", "/api/calendar",
-                 "/api/news", "/api/settings", "/api/notifications"):
+def test_dashboard_read_apis_require_an_authenticated_operator():
+    # Data that exposes positions, settings and account state is not public.
+    for path in ("/api/dashboard", "/api/diagnostics/sweep", "/api/settings",
+                 "/api/notifications", "/api/builder/templates"):
+        status, payload = _call("GET", path, authenticated=False)
+        assert status == "401 Unauthorized", (path, status, payload)
+        assert payload["code"] == "UNAUTHORIZED"
+    # Calendar and news are public market feeds and carry no account state.
+    for path in ("/api/calendar", "/api/news"):
+        status, payload = _call("GET", path, authenticated=False)
+        assert status == "200 OK", (path, status, payload)
+    for path in ("/api/dashboard", "/api/settings", "/api/notifications"):
         status, payload = _call("GET", path)
         assert status == "200 OK", (path, status, payload)
         assert payload is not None
@@ -352,6 +379,7 @@ def test_dashboard_etag_ignores_generated_at_and_supports_gzip(monkeypatch):
         "PATH_INFO": "/api/dashboard", "REQUEST_METHOD": "GET",
         "HTTP_HOST": "localhost:3000", "HTTP_ACCEPT_ENCODING": "gzip, deflate",
         "CONTENT_LENGTH": "0", "wsgi.input": io.BytesIO(b""),
+        "HTTP_X_ADMIN_TOKEN": TEST_TOKEN,
     }, lambda s, h: captured.update(status=s, headers=dict(h))))
     assert captured["status"] == "200 OK"
     assert captured["headers"].get("Content-Encoding") == "gzip"

@@ -18,7 +18,7 @@ python_files = ["test_*.py"]
 addopts = "-q"
 
 [tool.setuptools]
-py-modules = ["backtest", "bandwidth_metrics", "bot_settings", "calendar_store", "candles", "channels", "config", "dashboard", "db", "fno_builder", "fsm_states", "main", "market_data", "market_sessions", "news", "news_gate", "notification_service", "nse_costs", "py_sandbox", "release_notes", "reminders", "report_builder", "signal_gate", "signal_lifecycle", "startup", "strategy_engine", "strategy_scheduler", "strategy_service", "supabase_db", "sweep_engine", "telegram", "trade_monitor", "trading", "yahoo_provider", "yahoo_request_coordinator"]
+py-modules = ["backtest", "bandwidth_metrics", "bot_settings", "calendar_store", "candles", "channels", "config", "dashboard", "db", "fno_builder", "fsm_states", "main", "market_data", "market_sessions", "multibot_auth", "news", "news_gate", "notification_service", "nse_costs", "py_sandbox", "release_notes", "reminders", "report_builder", "signal_gate", "signal_lifecycle", "startup", "strategy_engine", "strategy_scheduler", "strategy_service", "supabase_db", "sweep_engine", "telegram", "trade_monitor", "trading", "yahoo_provider", "yahoo_request_coordinator"]
 
 [tool.setuptools.packages.find]
 include = ["strategies*", "nse_data*", "nse_engine*"]

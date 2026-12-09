@@ -14,10 +14,17 @@ import pytest
 import main
 from db import DatabaseError, DatabaseManager
 
+TEST_TOKEN = "test-admin-token"
+
 
 @pytest.fixture(autouse=True)
-def _fresh_snapshot_cache():
-    """Every test must see an empty snapshot cache, as a newly booted process does."""
+def _fresh_snapshot_cache(monkeypatch):
+    """Every test must see an empty snapshot cache, as a newly booted process does.
+
+    The dashboard API is operator-only, so the crafted requests authenticate with
+    a machine token; the failure path under test is Turso, not the guard."""
+    monkeypatch.setenv("ADMIN_API_TOKEN", TEST_TOKEN)
+    monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
     main._SNAPSHOT_CACHE.update({"payload": None, "at": 0.0})
     yield
     main._SNAPSHOT_CACHE.update({"payload": None, "at": 0.0})
@@ -45,6 +52,7 @@ def _call(method, path, *, host="localhost:3000"):
         "CONTENT_LENGTH": "0", "wsgi.input": io.BytesIO(b""),
         "wsgi.errors": io.StringIO(), "wsgi.url_scheme": "http",
         "SERVER_NAME": "localhost", "SERVER_PORT": "3000",
+        "HTTP_X_ADMIN_TOKEN": TEST_TOKEN,
     }
     captured = {}
     chunks = app(env, lambda status, headers: captured.__setitem__("status", status))

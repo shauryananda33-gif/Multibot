@@ -648,6 +648,13 @@ Backtesting must be registry-driven.
 
 There should be no strategy-specific dispatch chain in `main.py`.
 
+- `multibot_auth.py` — Operator accounts and sessions. Passwords are scrypt-hashed
+  with a per-user salt; sessions are random tokens stored hashed server-side with an
+  expiry and a revocation flag. Exposes `POST /api/auth/login`, `POST /api/auth/logout`,
+  `GET /api/auth/me`, `POST /api/auth/password`, and a CLI
+  (`python -m multibot_auth create|set-password|disable|enable|delete|list`).
+  Guarded routes accept either a browser session or a machine API token.
+
 A generic request is:
 
 ```text

@@ -1036,6 +1036,7 @@ async function runBuilderTest() {
         exit_time: $("bldExit").value,
         start: $("bldStart").value,
         end: $("bldEnd").value,
+        capital: Number($("bldCapital")?.value || 500000),
         slippage_pct: Number($("bldSlip").value || 0.5),
         move_sl_cost: !!$("bldMoveCost")?.checked,
         tsl_pct: Number($("bldTsl")?.value || 0),
@@ -1049,6 +1050,18 @@ async function runBuilderTest() {
     if (!res.ok) throw new Error(res.error || "Builder test failed");
     const m = res.metrics || {};
     $("bldStatus").textContent = `${res.symbol} · ${res.kind.toUpperCase()} · ${res.period} · ${m.days_traded || 0} days (${m.trades || 0} legs)`;
+    // A run that traded nothing is almost always a margin rejection. Say so
+    // instead of showing a silent zero, and show what the basket actually needed.
+    const rejects = Array.isArray(res.rejected_structures) ? res.rejected_structures : [];
+    if (!(m.trades || 0) && rejects.length) {
+      const top = rejects[0] || {};
+      const need = Number(top.required_margin || 0);
+      const have = Number(top.available_capital || 0);
+      const reason = String(top.reason || "REJECTED");
+      $("bldStatus").textContent = `No trades: ${rejects.length} session(s) rejected — ${reason}` +
+        (need ? ` (margin ₹${Math.round(need).toLocaleString("en-IN")} needed, ₹${Math.round(have).toLocaleString("en-IN")} available)` : "") +
+        ". Raise Trading Capital or reduce lots.";
+    }
 
     const wdRows = (res.weekday_breakdown || []).map((w) => `<div class="ledger-row"><div class="row-top"><b>${esc(w.label)} (${w.days}d · ${w.win_rate_pct}% WR)</b><span class="pnl-prominent ${w.net_pnl>=0?"pos":"neg"}">${inr(w.net_pnl)}</span></div></div>`).join("") || `<div class="empty-box">No weekday data</div>`;
     const moRows = (res.monthly_breakdown || []).map((mo) => `<div class="ledger-row"><div class="row-top"><b>${esc(mo.label)} (${mo.days}d · ${mo.win_rate_pct}% WR)</b><span class="pnl-prominent ${mo.net_pnl>=0?"pos":"neg"}">${inr(mo.net_pnl)}</span></div></div>`).join("") || `<div class="empty-box">No monthly data</div>`;

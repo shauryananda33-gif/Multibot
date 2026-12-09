@@ -105,12 +105,20 @@ def load_saved_strategies() -> list[dict[str, Any]]:
 
 
 def save_custom_strategy(payload: dict[str, Any]) -> dict[str, Any]:
+    # A strategy with no legs cannot be tested or traded, so it is rejected at the
+    # boundary instead of being persisted as an unusable chip in the picker.
+    legs = [leg for leg in (payload.get("legs") or []) if isinstance(leg, dict)]
+    if not legs:
+        raise ValueError("A strategy needs at least one leg before it can be saved.")
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("A strategy needs a name before it can be saved.")
     os.makedirs(os.path.dirname(SAVED_STRATEGIES_PATH), exist_ok=True)
     items = load_saved_strategies()
     sid = str(payload.get("id") or f"custom_{int(datetime.utcnow().timestamp())}").strip()
     entry = {
         "id": sid,
-        "name": str(payload.get("name") or sid),
+        "name": name,
         "kind": str(payload.get("kind") or "options"),
         "description": str(payload.get("description") or "Custom multi-leg strategy"),
         "entry_time": str(payload.get("entry_time") or "09:20"),
@@ -121,7 +129,7 @@ def save_custom_strategy(payload: dict[str, Any]) -> dict[str, Any]:
         "tsl_pct": float(payload.get("tsl_pct") or 0.0),
         "mtm_sl": float(payload.get("mtm_sl") or 0.0),
         "mtm_tp": float(payload.get("mtm_tp") or 0.0),
-        "legs": list(payload.get("legs") or []),
+        "legs": legs,
         "custom": True,
     }
     items = [x for x in items if x.get("id") != sid]
@@ -129,6 +137,33 @@ def save_custom_strategy(payload: dict[str, Any]) -> dict[str, Any]:
     with open(SAVED_STRATEGIES_PATH, "w", encoding="utf-8") as f:
         json.dump(items, f, indent=2)
     return entry
+
+
+def delete_custom_strategy(sid: str) -> bool:
+    """Remove a saved strategy. Returns True when a row was actually removed."""
+    target = str(sid or "").strip()
+    if not target:
+        raise ValueError("A strategy id is required.")
+    os.makedirs(os.path.dirname(SAVED_STRATEGIES_PATH), exist_ok=True)
+    items = load_saved_strategies()
+    remaining = [x for x in items if x.get("id") != target]
+    removed = len(items) - len(remaining)
+    if removed:
+        with open(SAVED_STRATEGIES_PATH, "w", encoding="utf-8") as f:
+            json.dump(remaining, f, indent=2)
+    return bool(removed)
+
+
+def purge_empty_strategies() -> int:
+    """Drop saved strategies that have no legs (unusable, left by old callers)."""
+    items = load_saved_strategies()
+    kept = [x for x in items if (x.get("legs") or [])]
+    removed = len(items) - len(kept)
+    if removed:
+        os.makedirs(os.path.dirname(SAVED_STRATEGIES_PATH), exist_ok=True)
+        with open(SAVED_STRATEGIES_PATH, "w", encoding="utf-8") as f:
+            json.dump(kept, f, indent=2)
+    return removed
 
 
 def get_builder_metadata() -> dict[str, Any]:

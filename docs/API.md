@@ -25,7 +25,7 @@ This document is the seam. A new front end may be written against this file alon
 | Static JS/CSS cache header | `Cache-Control: public, max-age=3600` (build-versioned URLs) |
 | Other static assets | `Cache-Control: public, max-age=3600` |
 | Serialization | `json.dumps(payload, default=str)` — **non-serializable values are stringified, never dropped** |
-| Auth | Dashboard pages and all read APIs (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/backtest`, `GET /api/settings`, `GET /api/notifications`) are public to same-origin requests. Cross-origin requests receive **403** `CROSS_ORIGIN`. `POST /api/settings` and `POST /api/notifications` are disabled on the public dashboard (**403 Forbidden**). Public `/ping` and `/api/health` expose liveness/keepalive facts. |
+| Auth | The dashboard is operator-only. `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` manage a server-side session cookie (`mb_session`, HttpOnly, SameSite=Lax, Secure behind TLS, 12 h default or 30 d with "keep me signed in"). Every data API (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/settings`, `/api/notifications`, `/api/builder/*`, `/api/chart/candles`, `/api/fno/*`, `/api/backtest*`, `/api/pylab/*`) requires that session and returns **401** `UNAUTHORIZED` to anonymous callers. Cross-origin requests receive **403** `CROSS_ORIGIN`. Headless callers may present `X-Admin-Token` or `Authorization: Bearer` with `ADMIN_API_TOKEN` or `DASHBOARD_API_TOKEN`, or a per-account `MULTIBOT_API_TOKENS` value. `POST /api/settings` and `POST /api/notifications` are disabled on the dashboard (**403 Forbidden**). Public `/ping` and `/api/health` expose liveness/keepalive facts only. |
 | CORS | None. Same-origin only; the configuration endpoints enforce it server-side. |
 
 Because of `default=str`, a `pandas.Timestamp`, `Decimal` or `numpy.float64`
@@ -49,6 +49,7 @@ defensively rather than assume a type.
 |---|---|---|---|---|
 | GET | `/` | — | 200 `text/html` | 404 |
 | GET | `/dashboard` | — | 200 `text/html` | 404 |
+| GET | `/login` | — | 200 `text/html` (sign-in page; redirects already-authenticated users to `/dashboard`) | 404 |
 | GET | `/ping` | — | 200 `text/plain` → `pong` | — |
 | GET | `/api/health` | — | 200 JSON | **503** JSON |
 | GET | `/api/dashboard` | — | 200 JSON | **500** JSON |
@@ -68,6 +69,7 @@ defensively rather than assume a type.
 |---|---|---|
 | `/` | `dashboard.html` | `text/html; charset=utf-8` |
 | `/dashboard` | `dashboard.html` | `text/html; charset=utf-8` |
+| `/login` | `login.html` | `text/html; charset=utf-8` |
 | `/app.js` | `app.js` | `application/javascript` |
 | `/styles.css` | `styles.css` | `text/css` |
 | `/foundation.css` | `foundation.css` | `text/css` |
@@ -145,6 +147,35 @@ Liveness and keepalive facts only. It does not verify Supabase readiness or runt
 ```
 
 ---
+
+
+## 5a. Authentication endpoints
+
+Accounts live in `data/multibot_auth.db` (SQLite). Passwords are hashed with scrypt
+(`n=16384, r=8, p=1`) using a 16-byte per-user salt; the plaintext is never stored.
+Sessions are 32-byte random tokens stored as SHA-256 digests with an expiry and a
+revocation flag, so a stolen cookie can be killed server-side.
+
+| Method | Path | Body | Success | Failure |
+|---|---|---|---|---|
+| POST | `/api/auth/login` | `{"username","password","remember"?}` | `200 {"ok":true,"user":{...}}` + `Set-Cookie: mb_session=…` | `401 INVALID_CREDENTIALS`, `403 CROSS_ORIGIN` |
+| POST | `/api/auth/logout` | — | `200 {"ok":true}` + cookie cleared | — |
+| GET | `/api/auth/me` | — | `200 {"ok":true,"user":{...}}` | `401 UNAUTHORIZED` |
+| POST | `/api/auth/password` | `{"current_password","new_password"}` | `200 {"ok":true}` + new cookie | `401`, `403 INVALID_CREDENTIALS`, `400` |
+
+Failed logins are rate limited to 6 attempts per 15 minutes per username+IP.
+Changing a password revokes every other session for that account.
+
+Account administration is CLI-only, never HTTP:
+
+```bash
+python -m multibot_auth create <user> [--password ...] [--no-admin]
+python -m multibot_auth set-password <user> [--password ...]
+python -m multibot_auth list | disable <user> | enable <user> | delete <user>
+```
+
+Setting `MULTIBOT_OWNER_USER` and `MULTIBOT_OWNER_PASSWORD` creates the first operator
+automatically on boot **only when no account exists**.
 
 ## 6. `GET /api/dashboard`
 
@@ -766,6 +797,7 @@ liveness/keepalive endpoint, not a database-readiness probe.
 
 - `/lightweight-charts.js`: Local bundled TradingView Lightweight Charts v4.2.0 static script.
 - `static/dashboard.html`
+- `static/login.html`
 - `static/app.js`
 - `static/lightweight-charts.js`
 - `static/styles.css`

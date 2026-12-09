@@ -14,6 +14,36 @@
   <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
 <style>#btResults .kpi-bar,#bldResults .kpi-bar,#pyResults .kpi-bar{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important}#btResults .kpi-item,#bldResults .kpi-item,#pyResults .kpi-item{min-width:0!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:2px!important;padding:8px 10px!important}#btResults .kpi-item strong,#bldResults .kpi-item,#pyResults .kpi-item strong{font-size:clamp(13px,1.4vw,16px)!important;word-break:break-word!important}</style><style>select,select option,input.date-input{background:var(--surface,#14171c)!important;color:var(--text,#e5e7eb)!important;color-scheme:dark light}.sel-wrap{border:0!important;background:transparent!important;overflow:visible!important;box-shadow:none!important}.sel-wrap::after{content:none!important;display:none!important}.sel-wrap select,.bt-form select,#page-builder select,#page-pylab select{width:100%!important;padding:6px 10px!important;min-height:32px!important;height:32px!important;box-sizing:border-box!important}#page-backtest select,#page-backtest input.date-input,#page-builder select,#page-pylab select,#page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important;background:var(--surface)!important;color:var(--text)!important;box-sizing:border-box!important}html[data-style="neo"] #page-backtest select,html[data-style="neo"] #page-backtest input.date-input,html[data-style="neo"] #page-builder select,#page-pylab select,html[data-style="neo"] #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea,html.neo-mode #page-backtest select,html.neo-mode #page-backtest input.date-input,html.neo-mode #page-builder select,#page-pylab select,html.neo-mode #page-builder input.date-input,#page-pylab input.date-input,#page-pylab textarea{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}#bldLegs .bld-del-btn{background:var(--accent)!important;color:var(--accent-fg)!important;font-weight:700!important;min-height:32px!important;height:32px!important;padding:0 12px!important;border:var(--bw,1px) solid var(--line-strong,var(--line,#555))!important;border-radius:var(--radius,6px)!important}html[data-style="neo"] #bldLegs .bld-del-btn,html.neo-mode #bldLegs .bld-del-btn{border:2px solid var(--line-strong,#111)!important;border-radius:7px!important;box-shadow:2px 2px 0 var(--line-strong,#111)!important}</style><style>#page-backtest .bt-form,#page-builder .bt-form,#page-pylab .bt-form{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;gap:8px!important;align-items:end!important}#btChartWrap,#bldChartWrap{overflow:hidden!important}#btResults .bt-box,#bldResults .bt-box,#pyResults .bt-box{overflow:hidden!important}#btResults .bt-box .bt-scroll,#bldResults .bt-box,#pyResults .bt-box .bt-scroll,#btResults .bt-box .ledger-list,#bldResults .bt-box,#pyResults .bt-box .ledger-list{max-height:360px!important;overflow-y:auto!important}</style><style>@media(max-width:760px){nav.rail{display:grid!important;grid-template-columns:repeat(8,minmax(0,1fr))!important;align-items:stretch!important;gap:2px!important;width:100%!important;height:56px!important;padding:4px 4px calc(4px + env(safe-area-inset-bottom))!important;overflow:hidden!important}nav.rail .nav-btn{width:100%!important;min-width:0!important;height:100%!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;padding:2px 1px!important;gap:2px!important;font-size:9px!important;line-height:1.1!important}nav.rail .nav-btn svg{width:14px!important;height:14px!important;flex:0 0 14px!important}nav.rail .nav-btn span{display:block!important;max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}}</style></head>
 <body>
+  <script>
+  // Auth gate: the dashboard is operator-only. Runs before any panel renders so
+  // unauthenticated visitors never see a half-built shell. /api/auth/me is the
+  // single source of truth; the server re-checks every protected request.
+  (function () {
+    if (window.__mbAuthGate) return;
+    window.__mbAuthGate = true;
+    var root = document.documentElement;
+    root.style.visibility = "hidden";
+    fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.ok) { location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search)); return; }
+        window.__mbUser = d.user;
+        var who = document.getElementById("whoamiChip");
+        var out = document.getElementById("logoutBtn");
+        if (who) { who.textContent = d.user.username; who.hidden = false; }
+        if (out) {
+          out.hidden = false;
+          out.addEventListener("click", function () {
+            out.disabled = true;
+            fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" })
+              .finally(function () { location.replace("/login"); });
+          });
+        }
+        root.style.visibility = "";
+      })
+      .catch(function () { location.replace("/login"); });
+  })();
+  </script>
   <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
   <header class="topbar">
@@ -26,6 +56,8 @@
       <span id="ovScanBar" class="ticker-scan">Connecting…</span>
     </div>
     <div class="topbar-right">
+      <span id="whoamiChip" class="mono-chip" title="Signed-in operator" hidden></span>
+      <button id="logoutBtn" class="btn-mini" type="button" title="Sign out" hidden>SIGN OUT</button>
       <span id="clockChip" class="mono-chip" title="IST Time">--:--:--</span>
       <span id="statusPill" class="status-pill"><i class="pulse-dot"></i><span id="statusText">SYNC</span></span>
       <button id="styleQuickBtn" class="btn-mini" type="button" title="Cycle style: Terminal / Neo Brutalism / Modern">TERM</button>
@@ -253,6 +285,7 @@
             <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Exit Time (IST EOD square-off)</small><input id="bldExit" class="date-input" type="time" value="15:15"></div>
             <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Start Date (Test from)</small><input id="bldStart" class="date-input" type="date" value="2026-04-01" min="2021-05-24" max="2026-08-04"></div>
             <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">End Date (Test until)</small><input id="bldEnd" class="date-input" type="date" value="2026-07-02" min="2021-05-24" max="2026-08-04"></div>
+            <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Trading Capital ₹ (margin budget)</small><input id="bldCapital" class="date-input" type="number" step="50000" min="50000" value="500000" title="Available capital. Each day's basket must fit inside this or it is rejected atomically."></div>
             <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Slippage % (Per-side fill cost)</small><input id="bldSlip" class="date-input" type="number" step="0.1" min="0" max="5" value="0.5"></div>
             <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:6px 0" title="Includes Rs 20/order brokerage, STT, SEBI, NSE txn, stamp duty, 18% GST"><input id="bldCosts" type="checkbox" checked> NSE STT &amp; Taxes (Real fees)</label>
             <div style="display:flex;flex-direction:column;gap:2px"><small class="muted-note" style="font-size:11px">Trailing SL % (0=Off)</small><input id="bldTsl" class="date-input" type="number" step="1" min="0" max="90" value="0"></div>

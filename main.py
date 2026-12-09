@@ -21,6 +21,7 @@ import pandas as pd
 
 import bot_settings
 import channels
+import multibot_auth
 from backtest import backtest_strategy
 from config import *
 from dashboard import build_dashboard_snapshot
@@ -1035,14 +1036,45 @@ def _extract_admin_token(env):
         return auth[7:].strip()
     return str(env.get("HTTP_X_ADMIN_TOKEN") or "").strip()
 
+def _machine_tokens() -> list[str]:
+    """Server-to-server secrets. Docs and deployments named this differently over
+    time (DASHBOARD_API_TOKEN), so both spellings are accepted. Never additive
+    security: any configured value is a full-privilege machine caller."""
+    seen: list[str] = []
+    for name in ("ADMIN_API_TOKEN", "DASHBOARD_API_TOKEN"):
+        value = os.getenv(name, "").strip()
+        if value and value not in seen:
+            seen.append(value)
+    return seen
+
+def _machine_token_matches(provided: str) -> bool:
+    if not provided:
+        return False
+    return any(hmac.compare_digest(provided, expected) for expected in _machine_tokens())
+
+def _session_principal(env):
+    """Return the logged-in operator for this request, or None. Never raises."""
+    try:
+        return multibot_auth.session_from_env(env)
+    except Exception:
+        logger.exception("Session lookup failed | path=%s", env.get("PATH_INFO"))
+        return None
+
 def _admin_api_guard(env,start):
-    """Fail-closed constant-time admin token guard for state-mutating / sandbox routes."""
-    expected = os.getenv("ADMIN_API_TOKEN", "").strip()
-    provided = _extract_admin_token(env)
-    if not expected or not provided or not hmac.compare_digest(provided, expected):
-        logger.warning("Admin API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
-        return _json_response(start,{"ok":False,"error":"Unauthorized: valid ADMIN_API_TOKEN required.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
-    return None
+    """Fail-closed guard for state-mutating routes.
+
+    A logged-in operator (session cookie) is the normal path. API tokens remain
+    accepted so scripts and OpenAlgo can call the service headlessly. Neither a
+    missing token nor a missing session is ever treated as authorised.
+    """
+    user = _session_principal(env)
+    if user and user.get("is_admin"):
+        return None
+    if _machine_token_matches(_extract_admin_token(env)):
+        return None
+    logger.warning("Admin API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
+    return _json_response(start,{"ok":False,"error":"Authentication required: sign in or send a valid API token.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+
 
 def _parse_customer_tokens() -> dict[str, str]:
     raw = os.getenv("MULTIBOT_API_TOKENS", "").strip()
@@ -1064,17 +1096,106 @@ def _parse_customer_tokens() -> dict[str, str]:
 
 def _authenticate_principal(env, start):
     """Fail-closed authentication returning ((account_id, is_admin), None) or (None, error_response)."""
+    user = _session_principal(env)
+    if user:
+        return (str(user.get("account_id") or user.get("username") or "operator"), bool(user.get("is_admin"))), None
     provided = _extract_admin_token(env) or str(env.get("HTTP_X_API_TOKEN") or "").strip()
-    if not provided:
-        return None, _json_response(start, {"ok": False, "error": "Authentication required.", "code": "UNAUTHORIZED"}, "401 Unauthorized", env=env)
-    admin_expected = os.getenv("ADMIN_API_TOKEN", "").strip()
-    if admin_expected and hmac.compare_digest(provided, admin_expected):
+    if provided and _machine_token_matches(provided):
         return ("admin", True), None
     for acct_id, tok in _parse_customer_tokens().items():
-        if hmac.compare_digest(provided, tok):
+        if provided and hmac.compare_digest(provided, tok):
             return (acct_id, False), None
     logger.warning("Authenticated API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
-    return None, _json_response(start, {"ok": False, "error": "Unauthorized: valid API token required.", "code": "UNAUTHORIZED"}, "401 Unauthorized", env=env)
+    return None, _json_response(start, {"ok": False, "error": "Authentication required.", "code": "UNAUTHORIZED"}, "401 Unauthorized", env=env)
+
+def _read_body(env) -> dict:
+    try:
+        length = int(env.get("CONTENT_LENGTH") or 0)
+    except (TypeError, ValueError):
+        length = 0
+    raw = env["wsgi.input"].read(length) if length > 0 else b""
+    if not raw:
+        return {}
+    text = raw.decode("utf-8", "replace")
+    if "application/json" in str(env.get("CONTENT_TYPE") or "").lower() or text.lstrip().startswith("{"):
+        try:
+            data = json.loads(text)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    return {k: v[0] for k, v in parse.parse_qs(text).items()}
+
+def _login_response(env, start):
+    """POST /api/auth/login - verify credentials and set the session cookie."""
+    if not _same_origin_request(env):
+        return _json_response(start,{"ok":False,"error":"Cross-origin login is not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden",env=env)
+    body = _read_body(env)
+    username = str(body.get("username") or "")
+    password = str(body.get("password") or "")
+    remember = str(body.get("remember") or "").lower() in ("1", "true", "on", "yes")
+    ip = str(env.get("HTTP_X_FORWARDED_FOR") or env.get("REMOTE_ADDR") or "").split(",")[0].strip()
+    try:
+        user = multibot_auth.authenticate(username, password, ip=ip)
+    except multibot_auth.AuthError as exc:
+        logger.warning("Login rejected | user=%s reason=%s", username[:64], exc)
+        return _json_response(start,{"ok":False,"error":str(exc),"code":"INVALID_CREDENTIALS"},"401 Unauthorized",env=env)
+    token, max_age = multibot_auth.create_session(
+        user, ip=ip, user_agent=str(env.get("HTTP_USER_AGENT") or ""), remember=remember)
+    logger.info("Login accepted | user=%s ip=%s", user["username"], ip)
+    response = {
+        "ok": True,
+        "user": {"username": user["username"], "account_id": user["account_id"],
+                 "is_admin": bool(user["is_admin"]), "must_change_password": bool(user["must_change_password"])},
+    }
+    body_bytes = json.dumps(response, separators=(",", ":")).encode()
+    return _send_compressed(env, start, "200 OK",
+        [("Content-Type","application/json; charset=utf-8"),("Cache-Control","no-store"),
+         multibot_auth.session_cookie(env, token, max_age)], body_bytes)
+
+def _logout_response(env, start):
+    """POST /api/auth/logout - revoke the presented session server-side."""
+    token = multibot_auth.parse_cookie(env)
+    if token:
+        multibot_auth.revoke_session(token)
+    body_bytes = b'{"ok":true}'
+    return _send_compressed(env, start, "200 OK",
+        [("Content-Type","application/json; charset=utf-8"),("Cache-Control","no-store"),
+         multibot_auth.clear_cookie(env)], body_bytes)
+
+def _me_response(env, start):
+    """GET /api/auth/me - current operator, or 401 when not signed in."""
+    user = _session_principal(env)
+    if not user:
+        return _json_response(start,{"ok":False,"error":"Not signed in.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+    return _json_response(start,{"ok":True,"user":{k:user[k] for k in
+        ("username","account_id","is_admin","must_change_password","last_login_at","session_expires_at")}},env=env)
+
+def _change_password_response(env, start):
+    """POST /api/auth/password - change the signed-in operator's own password."""
+    user = _session_principal(env)
+    if not user:
+        return _json_response(start,{"ok":False,"error":"Not signed in.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+    body = _read_body(env)
+    current = str(body.get("current_password") or "")
+    new = str(body.get("new_password") or "")
+    row = multibot_auth.get_user(user["username"])
+    if not row or not multibot_auth.verify_password(current, row["password_hash"]):
+        return _json_response(start,{"ok":False,"error":"Current password is incorrect.","code":"INVALID_CREDENTIALS"},"403 Forbidden",env=env)
+    try:
+        multibot_auth.set_password(user["username"], new)
+    except multibot_auth.AuthError as exc:
+        return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+    token = multibot_auth.parse_cookie(env)
+    new_token, max_age = multibot_auth.create_session(
+        multibot_auth.get_user(user["username"]) or user,
+        ip=str(env.get("REMOTE_ADDR") or ""), user_agent=str(env.get("HTTP_USER_AGENT") or ""))
+    if token:
+        multibot_auth.revoke_session(token)
+    body_bytes = b'{"ok":true}'
+    return _send_compressed(env, start, "200 OK",
+        [("Content-Type","application/json; charset=utf-8"),("Cache-Control","no-store"),
+         multibot_auth.session_cookie(env, new_token, max_age)], body_bytes)
+
 
 def _config_endpoint_guard(env,start):
     """Apply same-origin protection to public read-only configuration views."""
@@ -1082,13 +1203,31 @@ def _config_endpoint_guard(env,start):
         logger.info("API request rejected | reason=CROSS_ORIGIN origin=%s host=%s",env.get("HTTP_ORIGIN") or env.get("HTTP_REFERER"),env.get("HTTP_HOST"))
         return _json_response(start,{"ok":False,"error":"Cross-origin requests to the dashboard API are not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden",env=env)
     return None
+def _operator_guard(env,start):
+    """Same-origin plus an authenticated operator.
+
+    Read-only dashboard data exposes positions, settings and account state, so it
+    is not public: the browser session cookie (or a machine token) is required.
+    """
+    guard=_config_endpoint_guard(env,start)
+    if guard is not None: return guard
+    return _admin_api_guard(env,start)
 def build_app():
     try:
         from nse_engine.jobs import mark_stale_jobs_on_startup
         mark_stale_jobs_on_startup()
     except Exception:
         pass
-    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml")}
+    try:
+        multibot_auth.init_db()
+        bootstrap_user = os.getenv("MULTIBOT_OWNER_USER", "").strip()
+        bootstrap_password = os.getenv("MULTIBOT_OWNER_PASSWORD", "").strip()
+        if bootstrap_user and bootstrap_password and multibot_auth.user_count() == 0:
+            multibot_auth.create_user(bootstrap_user, bootstrap_password, account_id=bootstrap_user)
+            logger.warning("Bootstrap operator created from environment | user=%s", bootstrap_user)
+    except Exception:
+        logger.exception("Operator account initialisation failed")
+    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml"),"/login":("static/login.html","text/html; charset=utf-8")}
     def app(env,start):
         path=env.get("PATH_INFO","/"); query=parse.parse_qs(env.get("QUERY_STRING",""))
         if path=="/ping":
@@ -1114,9 +1253,23 @@ def build_app():
             except Exception:
                 logger.exception("Health check failed")
                 return _json_response(start,{"ok":False,"status":"DEGRADED","timestamp":now().isoformat()},"503 Service Unavailable")
+        if path=="/api/auth/login":
+            if env.get("REQUEST_METHOD","GET").upper()!="POST":
+                return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+            return _login_response(env,start)
+        if path=="/api/auth/logout":
+            if env.get("REQUEST_METHOD","GET").upper()!="POST":
+                return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+            return _logout_response(env,start)
+        if path=="/api/auth/me":
+            return _me_response(env,start)
+        if path=="/api/auth/password":
+            if env.get("REQUEST_METHOD","GET").upper()!="POST":
+                return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+            return _change_password_response(env,start)
         if path=="/api/dashboard":
-            # Public read-only dashboard data; mutations remain separately guarded.
-            guard=_config_endpoint_guard(env,start)
+            # Operator-only dashboard data; mutations remain separately guarded.
+            guard=_operator_guard(env,start)
             if guard is not None: return guard
             request_started=time.monotonic()
             try:
@@ -1127,7 +1280,7 @@ def build_app():
                 logger.exception("Dashboard API request failed | elapsed_ms=%s",round((time.monotonic()-request_started)*1000))
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error")
         if path=="/api/diagnostics/sweep":
-            guard=_config_endpoint_guard(env,start)
+            guard=_operator_guard(env,start)
             if guard is not None: return guard
             try:return _json_response(start,_sweep_diagnostic_payload(period=query.get("period",["30d"])[0]),env=env)
             except RuntimeLeadershipError as exc:
@@ -1136,7 +1289,7 @@ def build_app():
                 logger.exception("Sweep diagnostics failed")
                 return _json_response(start,{"ok":False,"error_type":type(exc).__name__,"error":str(exc)},"500 Internal Server Error",env=env)
         if path=="/api/settings":
-            guard=_config_endpoint_guard(env,start)
+            guard=_operator_guard(env,start)
             if guard is not None: return guard
             if env.get("REQUEST_METHOD","GET").upper()!="GET":
                 return _json_response(start,{"ok":False,"error":"Settings editing is disabled on this public dashboard."},"403 Forbidden",env=env)
@@ -1146,7 +1299,7 @@ def build_app():
                 logger.exception("Settings request failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
         if path=="/api/notifications":
-            guard=_config_endpoint_guard(env,start)
+            guard=_operator_guard(env,start)
             if guard is not None: return guard
             if env.get("REQUEST_METHOD","GET").upper()!="GET":
                 return _json_response(start,{"ok":False,"error":"Notification editing is disabled on this public dashboard."},"403 Forbidden",env=env)
@@ -1196,7 +1349,7 @@ def build_app():
             except Exception as exc:
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
         if path=="/api/builder/templates":
-            guard=_config_endpoint_guard(env,start)
+            guard=_operator_guard(env,start)
             if guard is not None: return guard
             try:
                 import fno_builder
@@ -1204,7 +1357,7 @@ def build_app():
             except Exception as exc:
                 logger.exception("Builder templates failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
-        if path in ("/api/builder/run","/api/builder/save"):
+        if path in ("/api/builder/run","/api/builder/save","/api/builder/delete"):
             guard=_admin_api_guard(env,start)
             if guard is not None: return guard
             try:
@@ -1213,7 +1366,9 @@ def build_app():
                 clen=int(env.get("CONTENT_LENGTH") or 0)
                 raw=env["wsgi.input"].read(clen) if clen>0 else b"{}"
                 payload=json.loads(raw.decode("utf-8"))
-                out=fno_builder.run_builder_backtest(payload) if path=="/api/builder/run" else {"ok":True,"saved":fno_builder.save_custom_strategy(payload)}
+                if path=="/api/builder/run": out=fno_builder.run_builder_backtest(payload)
+                elif path=="/api/builder/save": out={"ok":True,"saved":fno_builder.save_custom_strategy(payload)}
+                else: out={"ok":True,"deleted":fno_builder.delete_custom_strategy(str(payload.get("id") or ""))}
                 return _json_response(start,out,env=env)
             except DataUnavailableError as exc:
                 return _json_response(start,{"ok":False,"code":"DATA_UNAVAILABLE","error":str(exc)},"422 Unprocessable Entity",env=env)
@@ -1296,6 +1451,8 @@ def build_app():
                 except PermissionError as exc:
                     return _json_response(start,{"ok":False,"code":"FORBIDDEN","error":str(exc)},"403 Forbidden",env=env)
         if path=="/api/backtest/range":
+            guard=_operator_guard(env,start)
+            if guard is not None: return guard
             try:
                 ensure_runtime()
                 sym = query.get("symbol",[""])[0].strip().upper()
