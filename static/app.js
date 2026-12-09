@@ -1154,22 +1154,22 @@ async function runBuilderTest() {
 
 function initChartTab() {
   state.chartInit = true;
-  const wrap = document.getElementById("chartWrap");
   const why = document.getElementById("chartWhy");
-  if (!wrap || !window.renderNseChartTerminal) {
+  if (typeof window.renderChartProTerminal !== "function") {
     if (why) {
-      why.dataset.kind = "data";
-      why.textContent = "Chart terminal script did not load. Reload the page.";
+      why.dataset.kind = "error";
+      why.textContent = "Chart engine script did not load. Check /vendor/openalgo-charts/ and reload the page.";
     }
     return;
   }
-  window.renderNseChartTerminal({
-    wrapId: "chartWrap", metaId: "chartMeta", toolsId: "chartTools", whyId: "chartWhy",
-    symbol: "NIFTY", showSymbol: true,
-    height: Math.max(420, Math.min(820, window.innerHeight - 320)),
-  });
-  const reload = document.getElementById("chartReloadBtn");
-  if (reload) reload.onclick = () => initChartTab();
+  try {
+    window.renderChartProTerminal();
+  } catch (err) {
+    if (why) {
+      why.dataset.kind = "error";
+      why.textContent = "Chart failed to start: " + (err && err.message ? err.message : err);
+    }
+  }
 }
 
 function initOpenAlgoTab() {

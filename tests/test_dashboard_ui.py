@@ -73,14 +73,33 @@ def test_overview_keeps_directional_signals_visible_for_24_hours():
     assert "Visible for 24h" in HTML
 
 
-def test_chart_tab_ships_a_replay_workstation_on_stored_parquet():
-    """The Chart tab is a first-class page, not a widget buried in Builder."""
+def test_chart_tab_ships_the_full_engine_on_stored_parquet():
+    """The Chart tab runs the vendored OpenAlgo engine, not a reduced widget."""
     assert 'data-page="chart"' in HTML
     assert 'id="page-chart"' in HTML
-    for ident in ("chartWrap", "chartTools", "chartMeta", "chartWhy", "chartReloadBtn"):
-        assert f'id="{ident}"' in HTML
-    assert 'src="/chart_terminal.js?v=' in HTML
-    assert "initChartTab" in APP and "showSymbol: true" in APP
+    for ident in ("chartPro", "chartMeta", "chartWhy", "chartReloadBtn", "chartReplayBtn",
+                  "chartAsset", "chartExpiry", "chartStrike", "chartOptType",
+                  "chartReplayBar", "stratScript", "stratRun"):
+        assert f'id="{ident}"' in HTML, f"Chart tab is missing #{ident}"
+    for asset in ("openalgo-charts.standalone.js", "openalgo-charts.draw.standalone.js",
+                  "openalgo-charts.indicators.standalone.js", "openalgo-charts.widget.standalone.js"):
+        assert f'src="/vendor/openalgo-charts/{asset}"' in HTML
+        assert (ROOT / "static" / "vendor" / "openalgo-charts" / asset).is_file()
+    # Apache-2.0 attribution travels with the vendored engine.
+    vendor = ROOT / "static" / "vendor" / "openalgo-charts"
+    assert (vendor / "LICENSE").is_file() and (vendor / "NOTICE").is_file()
+    assert 'src="/chart_pro.js?v=' in HTML
+    assert "initChartTab" in APP and "renderChartProTerminal" in APP
+
+
+def test_chart_terminal_serves_every_stored_asset_and_nothing_live():
+    terminal = (ROOT / "static" / "chart_pro.js").read_text(encoding="utf-8")
+    for fragment in ("OpenAlgoCharts", "createWidget", "/api/chart/assets", "/api/chart/bars",
+                     "/api/chart/search", "ReplayController", "setMarkers", "/api/pylab/run"):
+        assert fragment in terminal, f"chart terminal is missing {fragment}"
+    lowered = terminal.lower()
+    for forbidden in ("yfinance", "websocket", "wss://", "nseindia.com", "api.openalgo"):
+        assert forbidden not in lowered, f"chart terminal must not carry {forbidden}"
 
 
 def test_chart_replay_reads_only_the_stored_dataset():

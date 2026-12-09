@@ -1364,7 +1364,7 @@ def build_app():
             logger.warning("Bootstrap operator created from environment | user=%s", bootstrap_user)
     except Exception:
         logger.exception("Operator account initialisation failed")
-    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml"),"/login":("static/login.html","text/html; charset=utf-8"),"/admin.js":("static/admin.js","application/javascript")}
+    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml"),"/login":("static/login.html","text/html; charset=utf-8"),"/admin.js":("static/admin.js","application/javascript"),"/chart_pro.js":("static/chart_pro.js","application/javascript")}
     def app(env,start):
         path=env.get("PATH_INFO","/"); query=parse.parse_qs(env.get("QUERY_STRING",""))
         if path=="/ping":
@@ -1585,6 +1585,49 @@ def build_app():
                 # a malformed request; a 400 would send the operator hunting for a typo.
                 logger.exception("Chart data query failed")
                 return _json_response(start,{"ok":False,"code":"CHART_DATA_ERROR","error":f"Chart data could not be read: {exc}"},"500 Internal Server Error",env=env)
+        if path in ("/api/chart/assets","/api/chart/search","/api/chart/bars","/api/chart/strikes"):
+            guard=_config_endpoint_guard(env,start)
+            if guard is not None: return guard
+            principal, auth_err = _authenticate_principal(env, start)
+            if auth_err is not None: return auth_err
+            try:
+                from nse_data import chart_feed
+                if path=="/api/chart/assets":
+                    return _json_response(start,chart_feed.list_assets(),env=env)
+                if path=="/api/chart/search":
+                    raw_limit=query.get("limit",["40"])[0]
+                    try:
+                        limit=int(raw_limit)
+                    except (TypeError,ValueError):
+                        return _json_response(start,{"ok":False,"error":"limit must be a whole number"},"400 Bad Request",env=env)
+                    return _json_response(start,chart_feed.search_assets(query.get("q",[""])[0],limit=limit),env=env)
+                if path=="/api/chart/strikes":
+                    return _json_response(start,{"ok":True,"strikes":chart_feed.distinct_strikes(
+                        query.get("symbol",["NIFTY"])[0],query.get("expiry",[""])[0])},env=env)
+                def _int_param(name):
+                    raw=query.get(name,[None])[0]
+                    if raw in (None,""): return None
+                    try:
+                        return int(raw)
+                    except (TypeError,ValueError):
+                        raise ValueError(f"{name} must be an integer") from None
+                out=chart_feed.load_bars(
+                    query.get("symbol",[""])[0],
+                    query.get("exchange",[""])[0],
+                    query.get("interval",["5m"])[0],
+                    start_ts=_int_param("from"),
+                    end_ts=_int_param("to"),
+                    count_back=_int_param("countback"),
+                )
+                return _json_response(start,out,env=env)
+            except FileNotFoundError as exc:
+                return _json_response(start,{"ok":False,"code":"CHART_ASSET_NOT_FOUND","error":str(exc)},"404 Not Found",env=env)
+            except ValueError as exc:
+                return _json_response(start,{"ok":False,"code":"BAD_CHART_REQUEST","error":str(exc)},"400 Bad Request",env=env)
+            except Exception as exc:
+                logger.exception("Chart feed query failed")
+                return _json_response(start,{"ok":False,"code":"CHART_DATA_ERROR",
+                    "error":f"Stored chart data could not be read: {exc}"},"500 Internal Server Error",env=env)
         if path=="/api/fno/data-audit":
             guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard
@@ -1689,6 +1732,29 @@ def build_app():
                 start("404 Not Found", [("Content-Type", "text/plain")])
                 return [b"Architecture file not found"]
             return _send_compressed(env, start, "200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "public, max-age=300")], body)
+        if path.startswith("/vendor/openalgo-charts/"):
+            # Apache-2.0 chart engine (openalgo-charts 2.7.5), served unmodified
+            # from static/vendor/openalgo-charts/. Filenames are allowlisted, so
+            # no request can walk out of that directory.
+            vendor_name=path.rsplit("/",1)[-1]
+            vendor_types={"openalgo-charts.standalone.js":"application/javascript; charset=utf-8",
+                "openalgo-charts.draw.standalone.js":"application/javascript; charset=utf-8",
+                "openalgo-charts.indicators.standalone.js":"application/javascript; charset=utf-8",
+                "openalgo-charts.widget.standalone.js":"application/javascript; charset=utf-8",
+                "LICENSE":"text/plain; charset=utf-8",
+                "NOTICE":"text/plain; charset=utf-8",
+                "README.md":"text/markdown; charset=utf-8",
+                "package.json":"application/json; charset=utf-8"}
+            if vendor_name not in vendor_types:
+                start("404 Not Found",[("Content-Type","text/plain; charset=utf-8")])
+                return [b"Unknown chart engine file"]
+            try:
+                body=open(os.path.join(root,"static","vendor","openalgo-charts",vendor_name),"rb").read()
+            except OSError:
+                start("404 Not Found",[("Content-Type","text/plain; charset=utf-8")])
+                return [b"Chart engine file missing"]
+            return _send_compressed(env,start,"200 OK",[("Content-Type",vendor_types[vendor_name]),
+                ("Cache-Control","public, max-age=31536000, immutable")],body)
         if path in files:
             name,typ=files[path]
             try: body=open(os.path.join(root,name),"rb").read()

@@ -11,7 +11,7 @@
 ## 2. Canonical Internal UTC & IST Display Semantics
 - DuckDB connections (`open_duckdb()`) run in canonical **`UTC`**.
 - All internal comparisons, `trading_day` cross-checks, intraday bucketing, and `before_ts` pagination cursors use **UTC epoch seconds** (`BIGINT`).
-- Chart UI (`static/chart_terminal.js`) converts epoch seconds to **`Asia/Kolkata` (`+05:30`)** for display.
+- Chart UI: the Chart tab (`static/chart_pro.js`, vendored openalgo-charts engine) sets `timezone: 'Asia/Kolkata'` on the chart and the legacy panels (`static/chart_terminal.js`) convert epoch seconds to **`Asia/Kolkata` (`+05:30`)** for display.
 
 ## 3. Authoritative `trading_day` & Regular Session Bounds
 - `trading_day` (`YYYY-MM-DD`) is the authoritative exchange session date.

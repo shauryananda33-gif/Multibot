@@ -25,7 +25,7 @@ This document is the seam. A new front end may be written against this file alon
 | Static JS/CSS cache header | `Cache-Control: public, max-age=3600` (build-versioned URLs) |
 | Other static assets | `Cache-Control: public, max-age=3600` |
 | Serialization | `json.dumps(payload, default=str)` — **non-serializable values are stringified, never dropped** |
-| Auth | The dashboard is operator-only. `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` manage a server-side session cookie (`mb_session`, HttpOnly, SameSite=Lax, Secure behind TLS, 12 h default or 30 d with "keep me signed in"). Every data API (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/settings`, `/api/notifications`, `/api/builder/*`, `/api/chart/candles`, `/api/fno/*`, `/api/backtest*`, `/api/pylab/*`) requires that session and returns **401** `UNAUTHORIZED` to anonymous callers. Cross-origin requests receive **403** `CROSS_ORIGIN`. There are two roles: the **owner** (`is_admin`) and the accounts the owner creates in Tools. Both read every dashboard API; only the owner manages accounts, recipients and passwords — a created account gets **403** `ADMIN_ONLY` from `/api/admin/*`, `POST /api/notifications` and `POST /api/auth/password`. There is no signup and no self-service password reset. Headless callers may present `X-Admin-Token` or `Authorization: Bearer` with `ADMIN_API_TOKEN` or `DASHBOARD_API_TOKEN`, or a per-account `MULTIBOT_API_TOKENS` value. `POST /api/settings` is disabled on the dashboard (**403 Forbidden**). `POST /api/notifications` is owner-only: a created account gets **403** `ADMIN_ONLY` and a machine token gets **401**, so a script can never rewrite recipients. Public `/ping` and `/api/health` expose liveness/keepalive facts only. |
+| Auth | The dashboard is operator-only. `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` manage a server-side session cookie (`mb_session`, HttpOnly, SameSite=Lax, Secure behind TLS, 12 h default or 30 d with "keep me signed in"). Every data API (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/settings`, `/api/notifications`, `/api/builder/*`, `/api/chart/candles`, `/api/chart/assets`, `/api/chart/bars`, `/api/chart/search`, `/api/chart/strikes`, `/api/fno/*`, `/api/backtest*`, `/api/pylab/*`) requires that session and returns **401** `UNAUTHORIZED` to anonymous callers. Cross-origin requests receive **403** `CROSS_ORIGIN`. There are two roles: the **owner** (`is_admin`) and the accounts the owner creates in Tools. Both read every dashboard API; only the owner manages accounts, recipients and passwords — a created account gets **403** `ADMIN_ONLY` from `/api/admin/*`, `POST /api/notifications` and `POST /api/auth/password`. There is no signup and no self-service password reset. Headless callers may present `X-Admin-Token` or `Authorization: Bearer` with `ADMIN_API_TOKEN` or `DASHBOARD_API_TOKEN`, or a per-account `MULTIBOT_API_TOKENS` value. `POST /api/settings` is disabled on the dashboard (**403 Forbidden**). `POST /api/notifications` is owner-only: a created account gets **403** `ADMIN_ONLY` and a machine token gets **401**, so a script can never rewrite recipients. Public `/ping` and `/api/health` expose liveness/keepalive facts only. |
 | CORS | None. Same-origin only; the configuration endpoints enforce it server-side. |
 
 Because of `default=str`, a `pandas.Timestamp`, `Decimal` or `numpy.float64`
@@ -78,6 +78,8 @@ defensively rather than assume a type.
 | `/dashboard-live-wiring.js` | `dashboard-live-wiring.js` | `application/javascript` |
 | `/notifications.js` | `notifications.js` | `application/javascript` |
 | `/admin.js` | `admin.js` | `application/javascript` |
+| `/chart_pro.js` | `chart_pro.js` | `application/javascript` |
+| `/vendor/openalgo-charts/<file>` | `static/vendor/openalgo-charts/*` | `application/javascript` (allowlisted filenames) |
 | `/manifest.webmanifest` | `manifest.webmanifest` | `application/manifest+json` |
 | `/sw.js` | `sw.js` | `application/javascript` |
 | `/app-icon.svg` | `app-icon.svg` | `image/svg+xml` |
@@ -862,8 +864,41 @@ liveness/keepalive endpoint, not a database-readiness probe.
   `direction`, `next_cursor`, `next_cursor_after`, `has_more`, `has_more_after`,
   `anchor_date`, `dedup_audit` and `provenance`. Option charts also require `expiry`,
   `strike` and `option_type`; a contract that is not in the dataset raises **404**.
-  The **Chart** tab (`/dashboard#chart`, `static/chart_terminal.js`) renders this endpoint
-  only — no broker, market-data API or web socket is involved.
+  The legacy Builder/Backtest panels (`static/chart_terminal.js`) still read this endpoint.
+  No broker, market-data API or web socket is involved.
+- `GET /api/chart/assets`: Same-origin read-only catalogue of **every stored asset** —
+  the CSV candle store (`data/candles/<SYMBOL>__<tf>.csv`: NSE equities, forex, crypto,
+  commodities, Yahoo indices) and the 1-minute Parquet index store
+  (`data/fno/index/<SYMBOL>.parquet`), plus each index's stored option expiries. Each
+  asset reports the intervals it can serve (`1m`..`1w`), its source (`csv`/`parquet`) and
+  its native timeframe. The response repeats the dataset provenance
+  (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`).
+- `GET /api/chart/bars`: Same-origin read-only bars for one stored asset.
+  Parameters: `symbol`, `exchange` (`NSE`|`IDX`|`FX`|`CRYPTO`|`COMMODITY`|`YF`|`NFO`),
+  `interval` (`1m`,`3m`,`5m`,`15m`,`30m`,`1h`,`4h`,`1d`,`1w` or the engine codes `D`/`W`),
+  optional `from`/`to` (UTC seconds) and `countback`. Bars are returned **ascending** as
+  `{time, open, high, low, close, volume, oi?}`. Every bar goes through the same
+  `KEEP_HIGHEST_VOLUME_THEN_OI_THEN_CLOSE` dedupe that the NSE engine uses, then is
+  bucketed to the requested interval; intraday bars for `NSE`/`IDX`/`NFO` are restricted
+  to `09:15-15:29 IST`. An interval finer than the stored file, an unknown interval or a
+  malformed cursor is **400** `BAD_CHART_REQUEST`; an asset or contract that is not in the
+  dataset is **404** `CHART_ASSET_NOT_FOUND`; a Parquet/CSV read failure is **500**
+  `CHART_DATA_ERROR`. Nothing is synthesised: a request the dataset cannot answer fails.
+- `GET /api/chart/search?q=`: Symbol lookup over every stored asset plus option contracts
+  for the three nearest stored expiries, as `{symbol, exchange, name, kind}`.
+- `GET /api/chart/strikes?symbol=&expiry=`: Strikes physically present in one stored
+  option expiry file.
+- `GET /vendor/openalgo-charts/<file>`: The vendored **openalgo-charts 2.7.5** engine
+  (Apache-2.0, unmodified `dist/*.standalone.js`, `LICENSE` and `NOTICE` kept beside it).
+  Filenames are allowlisted, so the route cannot walk outside
+  `static/vendor/openalgo-charts/`; unknown names return **404**.
+- The **Chart** tab (`/dashboard#chart`, `static/chart_pro.js`) boots that engine with a
+  `DataFeed` that calls `/api/chart/bars` and `/api/chart/search` only. It ships the
+  engine's own toolbar, 113 built-in indicators, 90 drawing tools, chart types,
+  settings, layouts, alerts, symbol search, export and `ReplayController` bar replay, and
+  adds an instrument bar for options plus a Python-strategy overlay (`POST /api/pylab/run`
+  → trade markers, metrics and a trade table on the same chart). No broker, market-data
+  API or web socket is involved.
 - `GET /api/fno/data-audit`: Same-origin read-only DuckDB/Parquet dataset provenance (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`), coverage, and quality audit.
 - `GET /api/fno/contracts`: Same-origin read-only expiry manifest lookup by symbol.
 - `POST /api/fno/jobs`, `GET /api/fno/jobs/<id>` & `DELETE /api/fno/jobs/<id>`: Authenticated (`ADMIN_API_TOKEN` **or** a per-account token from `MULTIBOT_API_TOKENS`), bounded background F&O backtest job submission, status polling and cancellation. Jobs are owned by the submitting account (`owner_account_id`); cross-account reads and cancellations return `403 FORBIDDEN`, unknown jobs return `404`. `DELETE` on a terminal job returns its actual status with `cancelled: false`.

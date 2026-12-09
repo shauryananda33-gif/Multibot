@@ -1,3 +1,29 @@
+## 2026-12-09 (Session 10) — Chart tab rebuilt on the full OpenAlgo chart engine, all stored assets
+
+- Vendored `openalgo-charts@2.7.5` (Apache-2.0, unmodified classic-script builds) under
+  `static/vendor/openalgo-charts/` with its `LICENSE` and `NOTICE`, served by an
+  allowlisted `/vendor/openalgo-charts/<file>` route. The Chart tab now runs the same
+  engine OpenAlgo's own terminal runs: 13 chart types, 113 built-in indicators, 90
+  drawing tools, panes, settings, alerts, layouts, symbol search, export and
+  `ReplayController` bar replay.
+- New `nse_data/chart_feed.py`: one bar contract for **every stored asset** — the 25
+  CSV candle symbols (NSE equities, forex, crypto, commodities, Yahoo indices, 5m/30m/1h/1d)
+  and the three 1-minute Parquet indices with their option expiries. Bars are
+  deduplicated with `KEEP_HIGHEST_VOLUME_THEN_OI_THEN_CLOSE`, session-filtered to
+  `09:15-15:29 IST` for NSE/IDX/NFO, and bucketed to `1m`..`1w`. A finer interval than the
+  stored file, an unknown interval, an unknown asset or a missing expiry fails explicitly
+  (400/404) instead of being filled from another source.
+- New routes: `/api/chart/assets`, `/api/chart/bars`, `/api/chart/search`,
+  `/api/chart/strikes`. All authenticated and same-origin; anonymous calls are 401.
+- Chart tab: instrument bar (grouped asset picker, option expiry/strike/CE-PE), replay
+  transport, and a Python-strategy panel that plots the run's trades as buy/sell markers
+  with P&L, metrics, an equity sparkline and the trade table. The Python runner stays
+  behind `ENABLE_PY_SANDBOX`; when it is off the panel says so instead of failing silently.
+- Fixed: daily/weekly CSV bars (stamped 05:30 IST in the stored files) were dropped by the
+  intraday session clock filter; the clock filter now applies to intraday intervals only.
+- Tests: `tests/test_chart_feed.py` (10 hermetic tests over fixture Parquet/CSV),
+  dashboard-UI contract updated for the new tab. Asset token `3.6.0.20261209.4`.
+
 ## 2026-12-09 (Session 9) — Chart Tab with Bar Replay on the Stored Parquet Dataset
 
 ### Summary
