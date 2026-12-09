@@ -21,7 +21,7 @@ import os
 import re
 from urllib import error, request
 
-from telegram import TelegramMessage
+from telegram import TelegramConfig, TelegramMessage
 
 logger = logging.getLogger("multibot2.channels")
 
@@ -34,6 +34,36 @@ EVENT_KINDS: tuple[str, ...] = ("SIGNAL", "TRADE_CLOSED", "REMINDER", "STALE", "
 #: every sweep, which is noisy on frequent schedules; operators who want it can
 #: add it back in Tools.
 DEFAULT_EVENT_SUBSCRIPTIONS: list[str] = ["SIGNAL", "TRADE_CLOSED", "REMINDER", "STALE", "ERROR", "SUMMARY"]
+
+#: Every strategy a recipient can subscribe to. Duplicated as data rather than
+#: imported from `strategies.registry` so this module stays free of the strategy
+#: runtime; `tests/test_notification_channels.py` asserts the two lists agree.
+STRATEGY_CATALOGUE: tuple[tuple[str, str], ...] = (
+    ("adaptive_trend", "Adaptive Trend"),
+    ("engulfing_66_sma", "Engulfing 66 SMA"),
+    ("engulfing_66_sma_5m", "Engulfing 66 SMA (5m)"),
+    ("orb_ema_fno", "15m ORB + EMA20"),
+    ("sweep_v2", "Sweep 4H"),
+)
+
+STRATEGY_IDS: tuple[str, ...] = tuple(sid for sid, _ in STRATEGY_CATALOGUE)
+
+#: Trades store the strategy's display name (`TradePlan.strategy`), signals carry
+#: the manifest id. Both must route identically, so either form resolves to the id.
+_STRATEGY_ALIASES: dict[str, str] = {sid: sid for sid in STRATEGY_IDS}
+_STRATEGY_ALIASES.update({label: sid for sid, label in STRATEGY_CATALOGUE})
+
+
+def strategy_id(value) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return _STRATEGY_ALIASES.get(text) or (text if text in STRATEGY_IDS else None)
+
+#: "all strategies" sentinel. Stored explicitly so an empty list can never be
+#: mistaken for "matches nothing" (a recipient that receives no alerts is a
+#: configuration bug, not a feature).
+ALL_STRATEGIES = "*"
 
 #: Transports that need nothing but the standard library. `telegram` is sent by
 #: NotificationService (it owns the bot token); the others are plain JSON POSTs.
@@ -80,6 +110,7 @@ def default_channels() -> list[dict]:
         "target": chat_id,
         "enabled": True,
         "events": list(DEFAULT_EVENT_SUBSCRIPTIONS),
+        "strategies": [ALL_STRATEGIES],
         "secret": "",
     }]
 
@@ -104,6 +135,41 @@ def _clean_events(value) -> list[str]:
         if item not in out:
             out.append(item)
     return out
+
+
+def _clean_strategies(value) -> list[str]:
+    if value is None or value == [] or value == ALL_STRATEGIES:
+        return [ALL_STRATEGIES]
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise ValueError("A channel's strategies must be a list")
+    out: list[str] = []
+    for item in value:
+        sid = str(item or "").strip()
+        if sid == ALL_STRATEGIES:
+            return [ALL_STRATEGIES]
+        if sid not in STRATEGY_IDS:
+            raise ValueError(f"Unknown strategy: {sid}. Valid: {', '.join(STRATEGY_IDS)}")
+        if sid not in out:
+            out.append(sid)
+    if not out:
+        return [ALL_STRATEGIES]
+    return out
+
+
+def matches_strategy(channel: dict, strategy: str | None) -> bool:
+    """True when this channel wants alerts for `strategy`.
+
+    A missing strategy on the message (balance, scan summary, errors raised
+    outside a strategy) reaches every channel that subscribed to the event:
+    those are operator messages, not strategy signals.
+    """
+    wanted = channel.get("strategies") or [ALL_STRATEGIES]
+    if ALL_STRATEGIES in wanted or not strategy:
+        return True
+    resolved = strategy_id(strategy) or str(strategy)
+    return resolved in wanted
 
 
 def normalize(payload) -> list[dict]:
@@ -144,6 +210,7 @@ def normalize(payload) -> list[dict]:
             "target": target,
             "enabled": bool(item.get("enabled", True)),
             "events": _clean_events(item.get("events")),
+            "strategies": _clean_strategies(item.get("strategies")),
             "secret": secret.strip(),
         })
     return out
@@ -275,6 +342,7 @@ def state() -> dict:
         "options": {
             "types": list(CHANNEL_TYPES),
             "events": list(EVENT_KINDS),
+            "strategies": [{"id": sid, "label": label} for sid, label in STRATEGY_CATALOGUE],
             "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN")),
         },
     }
@@ -310,6 +378,22 @@ def payload_for(channel: dict, message: TelegramMessage, kind: str) -> dict:
     return body
 
 
+def telegram_config(channel: dict):
+    """A TelegramConfig for *this* recipient.
+
+    The bot token is shared (one bot, many chats); the destination comes from
+    the channel, falling back to the environment only for the implicit default
+    channel that carries no target of its own.
+    """
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise ValueError("TELEGRAM_BOT_TOKEN is not configured")
+    chat_id = str(channel.get("target") or os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not chat_id:
+        raise ValueError(f"Channel {channel.get('id') or 'telegram'} has no chat id")
+    return TelegramConfig(bot_token=token, chat_id=chat_id)
+
+
 def send(channel: dict, message: TelegramMessage, kind: str, *, timeout: int = 15) -> None:
     """POST one message to a webhook-style channel. Raises on failure."""
     if not message.text.strip():
@@ -330,6 +414,8 @@ def send(channel: dict, message: TelegramMessage, kind: str, *, timeout: int = 1
 
 
 __all__ = [
-    "EVENT_KINDS", "CHANNEL_TYPES", "default_channels", "normalize", "load",
-    "save", "reset", "state", "find", "send", "payload_for",
+    "EVENT_KINDS", "CHANNEL_TYPES", "STRATEGY_CATALOGUE", "STRATEGY_IDS",
+    "ALL_STRATEGIES", "strategy_id", "matches_strategy", "telegram_config",
+    "default_channels", "normalize", "load", "save", "reset", "state", "find",
+    "send", "payload_for",
 ]

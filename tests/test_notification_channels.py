@@ -487,3 +487,158 @@ def test_the_notifications_card_does_not_borrow_the_trading_save_hook():
     assert 'toolsNotify' in html and 'toolsNotify' in app
     assert 'fetch("/api/settings")' in app
     # v3.6 exposes a read-only summary; no public credential form is shipped.
+
+
+# ---------------------------------------------------------------------------
+# Recipients: one chat per person, one strategy filter per person
+#
+# The operator adds recipients in Tools and can restrict each one to the
+# strategies they care about ("sweep only"), so a recipient must never be
+# delivered another strategy's signal -- and two recipients must never share
+# one chat id, which is what the service-wide Telegram config used to do.
+# ---------------------------------------------------------------------------
+
+def telegram(channel_id, chat_id, strategies=None, events=("SIGNAL",)):
+    channel = webhook(channel_id, kind="telegram", target=chat_id, events=list(events))
+    if strategies is not None:
+        channel["strategies"] = list(strategies)
+    return channel
+
+
+def test_a_channel_saved_without_strategies_receives_every_strategy(channel_file):
+    channels.save({"channels": [webhook()]})
+    saved = channels.load()[0]
+    assert saved["strategies"] == [channels.ALL_STRATEGIES]
+    for sid in channels.STRATEGY_IDS:
+        assert channels.matches_strategy(saved, sid) is True
+
+
+def test_a_recipient_only_receives_the_strategies_it_selected(channel_file):
+    channels.save({"channels": [
+        telegram("sweep_only", "-1001", strategies=["sweep_v2"]),
+        telegram("everything", "-1002"),
+    ]})
+    db = FakeDatabase()
+    service = notification_service.NotificationService(db)
+    service._config_value = object()
+    service.set_telegram_send(lambda message, config: True)
+
+    assert service.deliver(
+        signal_id="sig-1",
+        message=TelegramMessage("MSG-SIGNAL-BUY-V1", "engulfing"),
+        metadata={"strategy": "engulfing_66_sma_5m"},
+    ) is True
+    assert [r["channel"] for r in db.rows if r["status"] == "SENT"] == ["everything"]
+
+    assert service.deliver(
+        signal_id="sig-2",
+        message=TelegramMessage("MSG-SIGNAL-BUY-V1", "sweep"),
+        metadata={"strategy": "sweep_v2"},
+    ) is True
+    assert [r["channel"] for r in db.rows if r["status"] == "SENT"] == [
+        "everything", "sweep_only", "everything",
+    ]
+
+
+def test_a_trade_close_routes_by_the_display_name_a_trade_stores(channel_file):
+    """TradePlan.strategy is the human name; signals carry the manifest id."""
+    channels.save({"channels": [
+        telegram("sweep_only", "-1001", strategies=["sweep_v2"], events=["TRADE_CLOSED"]),
+        telegram("engulf_only", "-1002", strategies=["engulfing_66_sma"], events=["TRADE_CLOSED"]),
+    ]})
+    db = FakeDatabase()
+    service = notification_service.NotificationService(db)
+    service._config_value = object()
+    service.set_telegram_send(lambda message, config: True)
+
+    assert service.deliver(
+        signal_id="sig-1",
+        message=TelegramMessage("MSG-TRADE-CLOSED-V1", "closed"),
+        kind="TRADE_CLOSED",
+        metadata={"strategy": "Sweep 4H"},
+    ) is True
+    assert [r["channel"] for r in db.rows if r["status"] == "SENT"] == ["sweep_only"]
+
+
+def test_operator_messages_reach_every_recipient(channel_file):
+    """Balance/summary/engine errors are not attributed to a strategy."""
+    channels.save({"channels": [
+        telegram("sweep_only", "-1001", strategies=["sweep_v2"], events=["SUMMARY"]),
+        telegram("engulf_only", "-1002", strategies=["engulfing_66_sma"], events=["SUMMARY"]),
+    ]})
+    db = FakeDatabase()
+    service = notification_service.NotificationService(db)
+    service._config_value = object()
+    service.set_telegram_send(lambda message, config: True)
+
+    assert service.deliver(
+        signal_id="summary:2026-12-09",
+        message=TelegramMessage("MSG-DAILY-SUMMARY-V1", "day done"),
+        kind="SUMMARY",
+        audit=False,
+    ) is True
+    assert service._targets("SUMMARY") == channels.load()
+
+
+def test_every_recipient_is_sent_to_its_own_chat(channel_file, monkeypatch):
+    """Regression: every telegram channel used to go to TELEGRAM_CHAT_ID."""
+    channels.save({"channels": [telegram("alice", "111"), telegram("bob", "-1002")]})
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    db = FakeDatabase()
+    service = notification_service.NotificationService(db)
+    service._config_value = object()
+    seen = []
+    service.set_telegram_send(lambda message, config: seen.append(config.chat_id))
+
+    assert service.deliver(signal_id="sig-1",
+                           message=TelegramMessage("MSG-SIGNAL-BUY-V1", "hi")) is True
+    assert seen == ["111", "-1002"]
+
+
+def test_a_recipient_chat_id_beats_the_environment_fallback(channel_file, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "999")
+    config = channels.telegram_config({"id": "alice", "type": "telegram", "target": "111"})
+    assert config.chat_id == "111"
+    assert config.bot_token == "123:abc"
+
+
+def test_a_telegram_recipient_without_any_chat_id_is_refused(channel_file, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    with pytest.raises(ValueError) as caught:
+        channels.telegram_config({"id": "alice", "type": "telegram", "target": ""})
+    assert "no chat id" in str(caught.value)
+
+
+def test_an_unknown_strategy_is_refused(channel_file):
+    with pytest.raises(ValueError) as caught:
+        channels.save({"channels": [telegram("x", "-1001", strategies=["not_a_strategy"])]})
+    assert "Unknown strategy" in str(caught.value)
+
+
+def test_strategy_ids_accept_both_the_id_and_the_display_name():
+    for sid, label in channels.STRATEGY_CATALOGUE:
+        assert channels.strategy_id(sid) == sid
+        assert channels.strategy_id(label) == sid
+    assert channels.strategy_id("") is None
+    assert channels.strategy_id(None) is None
+    assert channels.strategy_id("nope") is None
+
+
+def test_the_strategy_catalogue_does_not_drift_from_the_registry():
+    from strategies import registry
+
+    assert channels.STRATEGY_IDS == registry.BUILTIN_STRATEGY_IDS
+
+
+def test_the_reader_is_offered_the_strategy_catalogue_but_no_chat_ids(channel_file):
+    channels.save({"channels": [telegram("sweep_only", "-1001", strategies=["sweep_v2"])]})
+
+    view = channels.state()
+    assert view["options"]["strategies"] == [
+        {"id": sid, "label": label} for sid, label in channels.STRATEGY_CATALOGUE
+    ]
+    assert view["channels"][0]["strategies"] == ["sweep_v2"]
+    assert "-1001" not in json.dumps(view)

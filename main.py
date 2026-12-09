@@ -1175,6 +1175,11 @@ def _change_password_response(env, start):
     user = _session_principal(env)
     if not user:
         return _json_response(start,{"ok":False,"error":"Not signed in.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+    if not user.get("is_admin"):
+        # Deliberate: only the owner changes passwords. A created operator who
+        # could set its own credential could lock the owner out of an account
+        # the owner is responsible for.
+        return _json_response(start,{"ok":False,"error":"Only the owner account can change passwords.","code":"ADMIN_ONLY"},"403 Forbidden",env=env)
     body = _read_body(env)
     current = str(body.get("current_password") or "")
     new = str(body.get("new_password") or "")
@@ -1197,21 +1202,153 @@ def _change_password_response(env, start):
          multibot_auth.session_cookie(env, new_token, max_age)], body_bytes)
 
 
+def _public_user(user: dict) -> dict:
+    """One account as the browser sees it: flags as booleans, never a hash."""
+    return {
+        "username": user.get("username"),
+        "account_id": user.get("account_id"),
+        "is_admin": bool(user.get("is_admin")),
+        "is_active": bool(user.get("is_active")),
+        "created_at": user.get("created_at"),
+        "last_login_at": user.get("last_login_at"),
+    }
+
+def _admin_users_response(env,start):
+    """GET /api/admin/users - every account, never a password hash."""
+    me = _session_principal(env) or {}
+    users = [_public_user(u) for u in multibot_auth.list_users()]
+    return _json_response(start,{"ok":True,"users":users,"you":me.get("username"),
+                                 "admin_count":multibot_auth.count_admins()},env=env)
+
+def _admin_user_create(env,start):
+    """POST /api/admin/users - create an operator with a password the owner typed."""
+    body = _read_body(env)
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    is_admin = bool(body.get("is_admin"))
+    try:
+        user = multibot_auth.create_user(username, password, is_admin=is_admin, must_change_password=False)
+    except multibot_auth.AuthError as exc:
+        return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+    logger.info("Account created | user=%s admin=%s by=%s", user.get("username"), is_admin, (_session_principal(env) or {}).get("username"))
+    return _json_response(start,{"ok":True,"user":_public_user(user)},"201 Created",env=env)
+
+def _admin_user_update(env,start,username):
+    """PATCH /api/admin/users/<u> - role and enabled flag only."""
+    if multibot_auth.get_user(username) is None:
+        return _json_response(start,{"ok":False,"error":f"Unknown user {username!r}.","code":"NOT_FOUND"},"404 Not Found",env=env)
+    body = _read_body(env)
+    try:
+        if "is_admin" in body:
+            multibot_auth.set_admin(username, bool(body.get("is_admin")))
+        if "is_active" in body:
+            multibot_auth.set_active(username, bool(body.get("is_active")))
+    except multibot_auth.AuthError as exc:
+        return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+    logger.info("Account updated | user=%s by=%s", username, (_session_principal(env) or {}).get("username"))
+    return _json_response(start,{"ok":True,"user":_public_user(multibot_auth.get_user(username) or {})},env=env)
+
+def _admin_user_password(env,start,username):
+    """POST /api/admin/users/<u>/password - owner sets a password. Revokes sessions."""
+    if multibot_auth.get_user(username) is None:
+        return _json_response(start,{"ok":False,"error":f"Unknown user {username!r}.","code":"NOT_FOUND"},"404 Not Found",env=env)
+    body = _read_body(env)
+    password = str(body.get("password") or "")
+    try:
+        multibot_auth.set_password(username, password)
+    except multibot_auth.AuthError as exc:
+        return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+    logger.info("Password reset | user=%s by=%s", username, (_session_principal(env) or {}).get("username"))
+    return _json_response(start,{"ok":True,"user":username,"sessions_revoked":True},env=env)
+
+def _admin_user_delete(env,start,username):
+    """DELETE /api/admin/users/<u> - refused for the last active admin."""
+    me = (_session_principal(env) or {}).get("username")
+    if me and str(username).lower() == str(me).lower():
+        return _json_response(start,{"ok":False,"error":"You cannot delete the account you are signed in as.","code":"SELF_DELETE"},"400 Bad Request",env=env)
+    if multibot_auth.get_user(username) is None:
+        return _json_response(start,{"ok":False,"error":f"Unknown user {username!r}.","code":"NOT_FOUND"},"404 Not Found",env=env)
+    try:
+        multibot_auth.delete_user(username)
+    except multibot_auth.AuthError as exc:
+        return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+    logger.info("Account deleted | user=%s by=%s", username, me)
+    return _json_response(start,{"ok":True,"user":username},env=env)
+
+def _telegram_discover_response(env,start):
+    """POST /api/telegram/discover - chats that have spoken to the bot.
+
+    A bot cannot look up a phone number: Telegram only exposes chat ids of people
+    who have started the bot. The owner asks them to send /start once, then picks
+    the chat here.
+    """
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        return _json_response(start,{"ok":False,"error":"TELEGRAM_BOT_TOKEN is not configured."},"400 Bad Request",env=env)
+    try:
+        with request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?limit=100&timeout=0", timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        logger.warning("Telegram discover failed | error=%s", exc)
+        return _json_response(start,{"ok":False,"error":f"Telegram rejected the request: {exc}"},"502 Bad Gateway",env=env)
+    if not payload.get("ok"):
+        return _json_response(start,{"ok":False,"error":payload.get("description") or "Telegram returned an error."},"502 Bad Gateway",env=env)
+    found: dict[str, dict] = {}
+    for update in payload.get("result") or []:
+        message = update.get("message") or update.get("channel_post") or update.get("edited_message") or {}
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        if chat_id is None:
+            continue
+        name = " ".join(part for part in (chat.get("first_name"), chat.get("last_name")) if part) or chat.get("title") or chat.get("username") or str(chat_id)
+        found[str(chat_id)] = {"chat_id": str(chat_id), "name": name, "type": chat.get("type") or "", "username": chat.get("username") or ""}
+    configured = {str(c.get("target") or "") for c in channels.load()}
+    chats = [{**row, "already_added": row["chat_id"] in configured} for row in found.values()]
+    return _json_response(start,{"ok":True,"chats":chats,"count":len(chats)},env=env)
+
 def _config_endpoint_guard(env,start):
     """Apply same-origin protection to public read-only configuration views."""
     if not _same_origin_request(env):
         logger.info("API request rejected | reason=CROSS_ORIGIN origin=%s host=%s",env.get("HTTP_ORIGIN") or env.get("HTTP_REFERER"),env.get("HTTP_HOST"))
         return _json_response(start,{"ok":False,"error":"Cross-origin requests to the dashboard API are not allowed.","code":"CROSS_ORIGIN"},"403 Forbidden",env=env)
     return None
-def _operator_guard(env,start):
-    """Same-origin plus an authenticated operator.
+def _authenticated_guard(env,start):
+    """Same-origin plus any signed-in operator, or a machine token.
 
-    Read-only dashboard data exposes positions, settings and account state, so it
-    is not public: the browser session cookie (or a machine token) is required.
+    Dashboard data exposes positions and account state, so it is never public.
+    Any active account may read it: role only gates administration, not the
+    trading view the owner deliberately shared.
+    """
+    user = _session_principal(env)
+    if user:
+        return None
+    if _machine_token_matches(_extract_admin_token(env)):
+        return None
+    logger.warning("API request rejected | path=%s reason=UNAUTHORIZED", env.get("PATH_INFO"))
+    return _json_response(start,{"ok":False,"error":"Authentication required: sign in or send a valid API token.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+
+def _admin_only_guard(env,start):
+    """Same-origin plus the owner role. Machine tokens are rejected on purpose.
+
+    Account CRUD and recipient management can delete an operator or redirect
+    every alert. A long-lived shared token that lives in a shell history must
+    not be able to do that; only a signed-in admin session may.
     """
     guard=_config_endpoint_guard(env,start)
     if guard is not None: return guard
-    return _admin_api_guard(env,start)
+    user = _session_principal(env)
+    if user and user.get("is_admin"):
+        return None
+    if not user:
+        return _json_response(start,{"ok":False,"error":"Sign in as the owner account.","code":"UNAUTHORIZED"},"401 Unauthorized",env=env)
+    logger.warning("Admin-only request rejected | path=%s user=%s reason=ADMIN_ONLY", env.get("PATH_INFO"), user.get("username"))
+    return _json_response(start,{"ok":False,"error":"Only the owner account can manage accounts or recipients.","code":"ADMIN_ONLY"},"403 Forbidden",env=env)
+
+def _operator_guard(env,start):
+    """Same-origin plus an authenticated operator (any role)."""
+    guard=_config_endpoint_guard(env,start)
+    if guard is not None: return guard
+    return _authenticated_guard(env,start)
 def build_app():
     try:
         from nse_engine.jobs import mark_stale_jobs_on_startup
@@ -1227,7 +1364,7 @@ def build_app():
             logger.warning("Bootstrap operator created from environment | user=%s", bootstrap_user)
     except Exception:
         logger.exception("Operator account initialisation failed")
-    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml"),"/login":("static/login.html","text/html; charset=utf-8")}
+    root=os.path.dirname(__file__); files={"/":("static/dashboard.html","text/html; charset=utf-8"),"/dashboard":("static/dashboard.html","text/html; charset=utf-8"),"/app.js":("static/app.js","application/javascript"),"/lightweight-charts.js":("static/lightweight-charts.js","application/javascript"),"/chart_terminal.js":("static/chart_terminal.js","application/javascript"),"/styles.css":("static/styles.css","text/css"),"/appearance.js":("static/appearance.js","application/javascript"),"/dashboard-live-wiring.js":("static/dashboard-live-wiring.js","application/javascript"),"/appearance-overrides.css":("static/appearance-overrides.css","text/css"),"/foundation.css":("static/foundation.css","text/css"),"/notifications.js":("static/notifications.js","application/javascript"),"/manifest.webmanifest":("static/manifest.webmanifest","application/manifest+json"),"/sw.js":("static/sw.js","application/javascript"),"/app-icon.svg":("static/app-icon.svg","image/svg+xml"),"/login":("static/login.html","text/html; charset=utf-8"),"/admin.js":("static/admin.js","application/javascript")}
     def app(env,start):
         path=env.get("PATH_INFO","/"); query=parse.parse_qs(env.get("QUERY_STRING",""))
         if path=="/ping":
@@ -1267,6 +1404,37 @@ def build_app():
             if env.get("REQUEST_METHOD","GET").upper()!="POST":
                 return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
             return _change_password_response(env,start)
+        if path=="/api/admin/users":
+            guard=_admin_only_guard(env,start)
+            if guard is not None: return guard
+            method=str(env.get("REQUEST_METHOD","GET")).upper()
+            if method=="GET":
+                return _admin_users_response(env,start)
+            if method=="POST":
+                return _admin_user_create(env,start)
+            return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+        if path.startswith("/api/admin/users/"):
+            guard=_admin_only_guard(env,start)
+            if guard is not None: return guard
+            rest=path[len("/api/admin/users/"):].strip("/")
+            method=str(env.get("REQUEST_METHOD","GET")).upper()
+            if rest.endswith("/password"):
+                target=rest[:-len("/password")].strip("/")
+                if method!="POST":
+                    return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+                return _admin_user_password(env,start,parse.unquote(target))
+            target=parse.unquote(rest)
+            if method in ("PATCH","PUT"):
+                return _admin_user_update(env,start,target)
+            if method=="DELETE":
+                return _admin_user_delete(env,start,target)
+            return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+        if path=="/api/telegram/discover":
+            guard=_admin_only_guard(env,start)
+            if guard is not None: return guard
+            if env.get("REQUEST_METHOD","GET").upper()!="POST":
+                return _json_response(start,{"ok":False,"error":"Method not allowed.","code":"METHOD_NOT_ALLOWED"},"405 Method Not Allowed",env=env)
+            return _telegram_discover_response(env,start)
         if path=="/api/dashboard":
             # Operator-only dashboard data; mutations remain separately guarded.
             guard=_operator_guard(env,start)
@@ -1299,10 +1467,17 @@ def build_app():
                 logger.exception("Settings request failed")
                 return _json_response(start,{"ok":False,"error":str(exc)},"500 Internal Server Error",env=env)
         if path=="/api/notifications":
+            if env.get("REQUEST_METHOD","GET").upper()!="GET":
+                guard=_admin_only_guard(env,start)
+                if guard is not None: return guard
+                try:
+                    channels.save(_read_body(env))
+                except ValueError as exc:
+                    return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+                logger.info("Notification channels updated | by=%s", (_session_principal(env) or {}).get("username"))
+                return _notifications_response(env,start)
             guard=_operator_guard(env,start)
             if guard is not None: return guard
-            if env.get("REQUEST_METHOD","GET").upper()!="GET":
-                return _json_response(start,{"ok":False,"error":"Notification editing is disabled on this public dashboard."},"403 Forbidden",env=env)
             try:
                 return _notifications_response(env,start)
             except Exception as exc:

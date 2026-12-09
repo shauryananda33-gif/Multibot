@@ -1,3 +1,40 @@
+## 2026-12-09 (Session 8) — Owner-Managed Accounts & Per-Recipient Telegram Alerts
+
+### Summary
+- **Owner-managed accounts in Tools.** New owner-only `/api/admin/users` (list, create,
+  patch `is_active`/`is_admin`, set password, delete) and a `static/admin.js` panel rendered
+  only when `/api/auth/me` reports `is_admin`. Created accounts read every dashboard API but
+  get **403** `ADMIN_ONLY` from `/api/admin/*`, `POST /api/notifications` and
+  `POST /api/auth/password` — hidden in the UI **and** refused at the API. Machine tokens get
+  **401** on those routes, so a script cannot mint an account or rewrite recipients.
+- **No signup, no self-service password change.** Only the owner sets passwords; the owner
+  resets a created account's password from the panel and every target session is revoked.
+- **Last-admin guard.** `set_active`, `delete_user` and `set_admin` refuse to remove the last
+  active admin, because there is no recovery path once the owner is locked out.
+- **Telegram recipients are per-person.** Each channel carries its own chat id; the service
+  previously routed every `telegram` channel through the single `TELEGRAM_CHAT_ID`, so all
+  recipients shared one chat. `POST /api/telegram/discover` lists the chats the bot can see
+  (flagged when already added) — the Bot API cannot resolve a phone number.
+- **Per-recipient strategy filtering.** Each recipient stores `strategies`
+  (`adaptive_trend`, `engulfing_66_sma`, `engulfing_66_sma_5m`, `orb_ema_fno`, `sweep_v2` or
+  `"*"`). `channels.matches_strategy()` is applied in `NotificationService._targets()`, and
+  display names resolve to ids so a closed trade (name) and a signal (id) route identically.
+  Messages with no strategy (balance, summary, engine error) reach every subscriber.
+- **Operator renamed in place.** `admin` → `shaurya` (`account_id` retained, sessions revoked,
+  credential file `operator_credentials.txt`); the CLI gained `rename` and `set-admin`.
+
+### Verification
+- `ruff check .` clean; full suite 706 passed, 0 failed, 2 skipped on the Oracle ARM64 host
+  (Python 3.12) and Python 3.11 in CI.
+- `tests/test_admin_accounts.py` (31) pins create/patch/reset/delete, the last-admin guard,
+  and that a created account gets 403 on all six admin routes while a machine token gets 401.
+- `tests/test_notification_channels.py` extended to 44: per-recipient chat ids, strategy
+  filtering by id and display name, catalogue/registry drift guard, redacted targets.
+- Live: `shaurya` login → `/api/admin/users` 200; a created account → 403 `ADMIN_ONLY` on the
+  admin routes and 200 on `/api/dashboard`.
+
+---
+
 ## 2026-12-09 (Session 7) — Operator Login, Builder Margin Default & Asset Cache Correctness
 
 ### Summary

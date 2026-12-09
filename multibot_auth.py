@@ -159,21 +159,89 @@ def set_password(username: str, password: str, *, must_change: bool = False) -> 
 
 def set_active(username: str, active: bool) -> None:
     name = _validate_username(username)
+    init_db()
     with _connect() as conn:
-        row = conn.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()
+        row = conn.execute("SELECT id, is_admin, is_active FROM users WHERE username = ?", (name,)).fetchone()
         if not row:
             raise AuthError(f"Unknown user {name!r}.")
+        if not active:
+            _guard_last_admin(conn, row, action="deactivate")
         conn.execute("UPDATE users SET is_active = ? WHERE id = ?", (int(bool(active)), row["id"]))
         if not active:
             conn.execute("UPDATE sessions SET revoked = 1 WHERE user_id = ?", (row["id"],))
 
 
-def delete_user(username: str) -> None:
-    name = _validate_username(username)
+def _guard_last_admin(conn, row, *, action: str) -> None:
+    """Refuse to remove the only remaining way in.
+
+    Demoting, deactivating or deleting the last active admin would lock every
+    operator out of a dashboard that has no signup page and no email reset.
+    """
+    if not (row["is_admin"] and row["is_active"]):
+        return
+    others = int(conn.execute(
+        "SELECT COUNT(*) FROM users WHERE is_admin = 1 AND is_active = 1 AND id != ?",
+        (row["id"],),
+    ).fetchone()[0])
+    if others == 0:
+        raise AuthError(
+            f"Refusing to {action} the last active admin. Create or promote another admin first."
+        )
+
+
+def count_admins(*, active_only: bool = True) -> int:
+    init_db()
+    sql = "SELECT COUNT(*) FROM users WHERE is_admin = 1"
+    if active_only:
+        sql += " AND is_active = 1"
     with _connect() as conn:
-        row = conn.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()
+        return int(conn.execute(sql).fetchone()[0])
+
+
+def set_admin(username: str, is_admin: bool) -> None:
+    """Grant or revoke the admin role, never leaving zero active admins."""
+    name = _validate_username(username)
+    init_db()
+    with _connect() as conn:
+        row = conn.execute("SELECT id, is_admin, is_active FROM users WHERE username = ?", (name,)).fetchone()
         if not row:
             raise AuthError(f"Unknown user {name!r}.")
+        if not is_admin:
+            _guard_last_admin(conn, row, action="demote")
+        conn.execute("UPDATE users SET is_admin = ? WHERE id = ?", (int(bool(is_admin)), row["id"]))
+
+
+def rename_user(username: str, new_username: str) -> dict:
+    """Rename in place, keeping the row id and account ownership.
+
+    Sessions are revoked: the cookie is bound to the user id, but an operator
+    who no longer exists under the old name should not keep browsing silently.
+    """
+    name = _validate_username(username)
+    new_name = _validate_username(new_username)
+    if name.lower() == new_name.lower():
+        return get_user(name) or {}
+    init_db()
+    with _connect() as conn:
+        row = conn.execute("SELECT id, is_admin, is_active FROM users WHERE username = ?", (name,)).fetchone()
+        if not row:
+            raise AuthError(f"Unknown user {name!r}.")
+        taken = conn.execute("SELECT id FROM users WHERE username = ?", (new_name,)).fetchone()
+        if taken:
+            raise AuthError(f"User {new_name!r} already exists.")
+        conn.execute("UPDATE users SET username = ? WHERE id = ?", (new_name, row["id"]))
+        conn.execute("UPDATE sessions SET revoked = 1 WHERE user_id = ?", (row["id"],))
+    return get_user(new_name) or {}
+
+
+def delete_user(username: str) -> None:
+    name = _validate_username(username)
+    init_db()
+    with _connect() as conn:
+        row = conn.execute("SELECT id, is_admin, is_active FROM users WHERE username = ?", (name,)).fetchone()
+        if not row:
+            raise AuthError(f"Unknown user {name!r}.")
+        _guard_last_admin(conn, row, action="delete")
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
         conn.execute("DELETE FROM users WHERE id = ?", (row["id"],))
 
@@ -403,6 +471,14 @@ def _cli(argv: list[str]) -> int:
     p_on = sub.add_parser("enable", help="enable an account")
     p_on.add_argument("username")
 
+    p_rename = sub.add_parser("rename", help="rename an account in place")
+    p_rename.add_argument("username")
+    p_rename.add_argument("new_username")
+
+    p_role = sub.add_parser("set-admin", help="grant or revoke the admin role")
+    p_role.add_argument("username")
+    p_role.add_argument("value", choices=["true", "false"])
+
     sub.add_parser("list", help="list accounts")
 
     args = parser.parse_args(argv)
@@ -424,6 +500,12 @@ def _cli(argv: list[str]) -> int:
         elif args.cmd == "delete":
             delete_user(args.username)
             print(f"deleted {args.username}")
+        elif args.cmd == "rename":
+            user = rename_user(args.username, args.new_username)
+            print(f"renamed to {user.get('username')}; sessions revoked")
+        elif args.cmd == "set-admin":
+            set_admin(args.username, args.value == "true")
+            print(f"{args.username} admin={args.value}")
         elif args.cmd == "disable":
             set_active(args.username, False)
             print(f"disabled {args.username}")

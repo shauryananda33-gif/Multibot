@@ -116,7 +116,7 @@ def test_static_html_is_never_cached():
         assert captured["headers"]["Cache-Control"] == "no-store"
         if page == "/":
             # The dashboard references every asset with the current build token.
-            assert f"v={release_notes.APP_VERSION}.20261209.1" in body.decode("utf-8")
+            assert f"v={release_notes.APP_VERSION}.20261209.2" in body.decode("utf-8")
         assert body
 
 
@@ -141,10 +141,14 @@ def test_dashboard_read_apis_require_an_authenticated_operator():
         status, payload = _call("GET", path)
         assert status == "200 OK", (path, status, payload)
         assert payload is not None
-    for path in ("/api/settings", "/api/notifications"):
-        status, payload = _call("POST", path, body=b"{}")
-        assert status == "403 Forbidden", (path, status, payload)
-        assert "disabled" in payload["error"].lower()
+    status, payload = _call("POST", "/api/settings", body=b"{}")
+    assert status == "403 Forbidden", (status, payload)
+    assert "disabled" in payload["error"].lower()
+    # Recipient editing is owner-session only: a shared machine token must never
+    # be able to add or redirect where every alert is delivered.
+    status, payload = _call("POST", "/api/notifications", body=b"{}")
+    assert status == "401 Unauthorized", (status, payload)
+    assert payload["code"] == "UNAUTHORIZED"
 
 
 def test_public_dashboard_apis_reject_cross_origin_requests():

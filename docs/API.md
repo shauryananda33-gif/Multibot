@@ -25,7 +25,7 @@ This document is the seam. A new front end may be written against this file alon
 | Static JS/CSS cache header | `Cache-Control: public, max-age=3600` (build-versioned URLs) |
 | Other static assets | `Cache-Control: public, max-age=3600` |
 | Serialization | `json.dumps(payload, default=str)` — **non-serializable values are stringified, never dropped** |
-| Auth | The dashboard is operator-only. `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` manage a server-side session cookie (`mb_session`, HttpOnly, SameSite=Lax, Secure behind TLS, 12 h default or 30 d with "keep me signed in"). Every data API (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/settings`, `/api/notifications`, `/api/builder/*`, `/api/chart/candles`, `/api/fno/*`, `/api/backtest*`, `/api/pylab/*`) requires that session and returns **401** `UNAUTHORIZED` to anonymous callers. Cross-origin requests receive **403** `CROSS_ORIGIN`. Headless callers may present `X-Admin-Token` or `Authorization: Bearer` with `ADMIN_API_TOKEN` or `DASHBOARD_API_TOKEN`, or a per-account `MULTIBOT_API_TOKENS` value. `POST /api/settings` and `POST /api/notifications` are disabled on the dashboard (**403 Forbidden**). Public `/ping` and `/api/health` expose liveness/keepalive facts only. |
+| Auth | The dashboard is operator-only. `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` manage a server-side session cookie (`mb_session`, HttpOnly, SameSite=Lax, Secure behind TLS, 12 h default or 30 d with "keep me signed in"). Every data API (`/api/dashboard`, `/api/diagnostics/sweep`, `/api/calendar`, `/api/news`, `/api/settings`, `/api/notifications`, `/api/builder/*`, `/api/chart/candles`, `/api/fno/*`, `/api/backtest*`, `/api/pylab/*`) requires that session and returns **401** `UNAUTHORIZED` to anonymous callers. Cross-origin requests receive **403** `CROSS_ORIGIN`. There are two roles: the **owner** (`is_admin`) and the accounts the owner creates in Tools. Both read every dashboard API; only the owner manages accounts, recipients and passwords — a created account gets **403** `ADMIN_ONLY` from `/api/admin/*`, `POST /api/notifications` and `POST /api/auth/password`. There is no signup and no self-service password reset. Headless callers may present `X-Admin-Token` or `Authorization: Bearer` with `ADMIN_API_TOKEN` or `DASHBOARD_API_TOKEN`, or a per-account `MULTIBOT_API_TOKENS` value. `POST /api/settings` is disabled on the dashboard (**403 Forbidden**). `POST /api/notifications` is owner-only: a created account gets **403** `ADMIN_ONLY` and a machine token gets **401**, so a script can never rewrite recipients. Public `/ping` and `/api/health` expose liveness/keepalive facts only. |
 | CORS | None. Same-origin only; the configuration endpoints enforce it server-side. |
 
 Because of `default=str`, a `pandas.Timestamp`, `Decimal` or `numpy.float64`
@@ -77,6 +77,7 @@ defensively rather than assume a type.
 | `/appearance.js` | `appearance.js` | `application/javascript` |
 | `/dashboard-live-wiring.js` | `dashboard-live-wiring.js` | `application/javascript` |
 | `/notifications.js` | `notifications.js` | `application/javascript` |
+| `/admin.js` | `admin.js` | `application/javascript` |
 | `/manifest.webmanifest` | `manifest.webmanifest` | `application/manifest+json` |
 | `/sw.js` | `sw.js` | `application/javascript` |
 | `/app-icon.svg` | `app-icon.svg` | `image/svg+xml` |
@@ -165,13 +166,32 @@ revocation flag, so a stolen cookie can be killed server-side.
 
 Failed logins are rate limited to 6 attempts per 15 minutes per username+IP.
 Changing a password revokes every other session for that account.
+`POST /api/auth/password` is **owner-only**: a created account receives
+`403 ADMIN_ONLY` before the body is read. There is no signup endpoint and no
+self-service reset — the owner sets every password.
 
-Account administration is CLI-only, never HTTP:
+The owner also manages accounts from the Tools screen (`static/admin.js`).
+Every route below is owner-only: a created account gets `403 ADMIN_ONLY`, and a
+machine token (`X-Admin-Token` / `Bearer`) gets `401 UNAUTHORIZED`, so an
+automated script can never mint an account. The last active admin can be neither
+demoted, disabled nor deleted: with no signup and no email reset, that would lock
+the operator out permanently. No response ever contains a password hash.
+
+| Method | Path | Body | Success | Failure |
+|---|---|---|---|---|
+| GET | `/api/admin/users` | — | `200 {"ok":true,"users":[{"username","is_admin","is_active",…}]}` | `403 ADMIN_ONLY` |
+| POST | `/api/admin/users` | `{"username","password","is_admin"?}` | `201` + the created user (`is_admin` defaults to `false`) | `400` invalid, `409 USERNAME_TAKEN` |
+| PATCH | `/api/admin/users/<username>` | `{"is_active"?, "is_admin"?}` | `200` + the user | `400 LAST_ADMIN`, `404 NOT_FOUND` |
+| DELETE | `/api/admin/users/<username>` | — | `200 {"ok":true}` | `400 SELF_DELETE` / `LAST_ADMIN`, `404` |
+| POST | `/api/admin/users/<username>/password` | `{"password"}` | `200 {"ok":true}`, target sessions revoked | `400` short password, `404` |
+
+The same administration is available from the command line:
 
 ```bash
 python -m multibot_auth create <user> [--password ...] [--no-admin]
 python -m multibot_auth set-password <user> [--password ...]
 python -m multibot_auth list | disable <user> | enable <user> | delete <user>
+python -m multibot_auth set-admin <user> true|false | rename <old> <new>
 ```
 
 Setting `MULTIBOT_OWNER_USER` and `MULTIBOT_OWNER_PASSWORD` creates the first operator
@@ -660,8 +680,10 @@ resolution.
 
 ## 11b. `/api/notifications` — delivery channels
 
-Same cross-origin (**403**) and read-only public dashboard protection (**403** on
-non-GET requests) as `/api/settings` (§11a) applies here.
+Cross-origin requests get **403** `CROSS_ORIGIN`. `GET` requires any signed-in
+account; `POST` is owner-only (`403 ADMIN_ONLY` for a created account, **401** for a
+machine token). Each channel is one recipient with its own chat id — the service no
+longer sends every Telegram channel to `TELEGRAM_CHAT_ID`.
 
 Telegram used to be the only transport, inlined in `notification_service.py`.
 It is now one of four channel types in `channels.py`, each with a target and an
@@ -678,14 +700,17 @@ is itself a credential:
     {"id": "telegram", "type": "telegram", "label": "Telegram",
      "target": "-1001234567890", "enabled": true,
      "events": ["SIGNAL", "TRADE_CLOSED", "STALE", "SCAN", "ERROR", "SUMMARY"],
+     "strategies": ["*"],
      "secret": "", "has_secret": false},
     {"id": "ops", "type": "webhook", "label": "Ops",
      "target": "", "enabled": true, "events": ["ERROR"],
+     "strategies": ["sweep_v2", "engulfing_66_sma"],
      "secret": "", "has_secret": false, "has_target": true}
   ],
   "options": {
     "types": ["telegram", "discord", "slack", "webhook"],
     "events": ["SIGNAL", "TRADE_CLOSED", "REMINDER", "STALE", "SCAN", "ERROR", "SUMMARY"],
+    "strategies": [{"id": "adaptive_trend", "label": "Adaptive Trend"}, …],
     "telegram_configured": true
   }
 }
@@ -710,6 +735,21 @@ set, otherwise none).
 {"ok": false, "error": "Channel ops: a webhook target must be an http(s) URL",
  "channels": [ /* the channels still in force */ ], "options": {...}}
 ```
+
+Recipients are filtered by **strategy** as well as by event. `strategies` accepts the
+ids in `channels.STRATEGY_IDS` (`adaptive_trend`, `engulfing_66_sma`,
+`engulfing_66_sma_5m`, `orb_ema_fno`, `sweep_v2`); an omitted field, an empty list or
+`"*"` means every strategy, so one recipient can be limited to Sweep + Engulfing 66
+while another receives everything. Display names resolve to the same id, because a
+closed trade carries the strategy's name while a signal carries its id. A message
+with no strategy (balance, daily summary, engine error) reaches every recipient
+subscribed to that event.
+
+**Telegram recipients are added by chat id**, or discovered by having the person
+message the bot and then calling `POST /api/telegram/discover
+{"action":"getUpdates"}` (owner-only), which returns the chats seen by the bot and
+flags the ones already added. The Bot API cannot resolve a phone number, so there is
+no "add by mobile number" option.
 
 **A blank target or secret means "keep what is stored"**, because the read path
 cannot return one. Removing a channel is the only way to erase an address;

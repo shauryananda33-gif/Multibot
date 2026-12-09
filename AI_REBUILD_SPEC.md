@@ -652,8 +652,14 @@ There should be no strategy-specific dispatch chain in `main.py`.
   with a per-user salt; sessions are random tokens stored hashed server-side with an
   expiry and a revocation flag. Exposes `POST /api/auth/login`, `POST /api/auth/logout`,
   `GET /api/auth/me`, `POST /api/auth/password`, and a CLI
-  (`python -m multibot_auth create|set-password|disable|enable|delete|list`).
+  (`python -m multibot_auth create|set-password|disable|enable|delete|list|set-admin|rename`).
   Guarded routes accept either a browser session or a machine API token.
+  Two roles: the owner (`is_admin`) and accounts the owner creates. Owner-only
+  surfaces: `/api/admin/users` (create/edit/password/delete), `POST /api/notifications`
+  (Telegram recipients with per-recipient event and strategy filters) and
+  `POST /api/auth/password`. A created account receives `403 ADMIN_ONLY`; a machine
+  token receives `401`. There is no signup, and the last active admin cannot be
+  demoted, disabled or deleted.
 
 A generic request is:
 

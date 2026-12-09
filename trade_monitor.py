@@ -77,7 +77,7 @@ class TradeMonitor:
                     self.accounts[row["account"]]=updated
                 signal_id=str(row.get("signal_id") or row["id"])
                 message=trade_closed_message(closed_trade,exit_price,pnl,updated.balance,trade.plan.side=="BUY",reason=="TAKE_PROFIT")
-                self.notifier.deliver(signal_id=signal_id,message=message,kind="TRADE_CLOSED",metadata={"trade_id":row["id"],"reason":reason,"pnl":pnl})
+                self.notifier.deliver(signal_id=signal_id,message=message,kind="TRADE_CLOSED",metadata={"trade_id":row["id"],"reason":reason,"pnl":pnl,"strategy":row.get("strategy") or closed_trade.plan.strategy})
                 closed.append(payload)
             except Exception as exc:
                 logger.exception("Trade monitor failed for %s",row.get("id")); errors.append({"id":row.get("id"),"symbol":symbol,"reason":str(exc)})

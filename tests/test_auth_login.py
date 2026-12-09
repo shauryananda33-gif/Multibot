@@ -82,6 +82,8 @@ def test_invalid_username_rejected(auth_db):
 
 
 def test_disabled_account_cannot_login(auth_db):
+    # Disabling is refused for the last active admin, so keep a second one.
+    auth.create_user("root", "sup3r-secret-pass")
     auth.create_user("carol", "sup3r-secret-pass")
     auth.set_active("carol", False)
     with pytest.raises(auth.AuthError):
@@ -200,6 +202,7 @@ def test_guard_rejects_wrong_token(auth_db, monkeypatch):
 def test_guard_rejects_session_of_disabled_account(auth_db, monkeypatch):
     monkeypatch.delenv("ADMIN_API_TOKEN", raising=False)
     monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
+    auth.create_user("root", "sup3r-secret-pass")
     user = auth.create_user("heidi", "sup3r-secret-pass")
     token, _ = auth.create_session(user)
     auth.set_active("heidi", False)

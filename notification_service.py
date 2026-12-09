@@ -84,10 +84,11 @@ class NotificationService:
             "target": "",
             "enabled": True,
             "events": list(channel_registry.DEFAULT_EVENT_SUBSCRIPTIONS),
+            "strategies": [channel_registry.ALL_STRATEGIES],
             "secret": "",
         }
 
-    def _targets(self, kind):
+    def _targets(self, kind, strategy=None):
         """Channels that should receive this event.
 
         With nothing configured the original single-transport behaviour holds, so
@@ -100,12 +101,20 @@ class NotificationService:
         the scanner posts on every sweep, so an unconditional fallback is what
         spammed the chat with a "Scan complete" bubble every interval. Operators
         who want it subscribe a channel to SCAN in Tools.
+
+        `strategy` narrows the fan-out further: a recipient subscribed to only
+        `sweep_v2` never sees an `engulfing_66_sma_5m` alert. A message with no
+        strategy (balance, summary, engine error) reaches every subscriber.
         """
         configured = channel_registry.load()
         if not configured:
             implicit = self._implicit_telegram()
             return [implicit] if kind in implicit["events"] else []
-        return [c for c in configured if c["enabled"] and kind in c["events"]]
+        return [
+            c for c in configured
+            if c["enabled"] and kind in c["events"]
+            and channel_registry.matches_strategy(c, strategy)
+        ]
 
     def _audit(self, signal_id, channel_id, status, message, metadata, error=None):
         try:
@@ -122,9 +131,19 @@ class NotificationService:
 
     def _send(self, channel, message, kind):
         if channel["type"] == "telegram":
+            # Each recipient has its own chat id. Sending through the service-wide
+            # config would deliver every "channel" to one chat and silently drop
+            # everyone the operator added.
             if getattr(self, "_telegram_send", None) is not None:
-                result = self._telegram_send(message, self._config())
-                return bool(result)
+                # Test seam: still hands over the per-recipient destination when
+                # one can be built, so a routing bug cannot hide behind the fake.
+                try:
+                    config = channel_registry.telegram_config(channel)
+                except Exception:
+                    config = self._config()
+                return bool(self._telegram_send(message, config))
+            if channel.get("target"):
+                return send_message(message, channel_registry.telegram_config(channel))
             return send_message(message, self._config())
         return channel_registry.send(channel, message, kind)
 
@@ -182,7 +201,8 @@ class NotificationService:
             return False
 
         sent = False
-        for channel in self._targets(kind):
+        strategy = (metadata or {}).get("strategy")
+        for channel in self._targets(kind, strategy=strategy):
             ok = self._deliver_one(
                 channel,
                 signal_id=signal_id,
