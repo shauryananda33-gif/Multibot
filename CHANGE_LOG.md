@@ -15,6 +15,11 @@
   previously routed every `telegram` channel through the single `TELEGRAM_CHAT_ID`, so all
   recipients shared one chat. `POST /api/telegram/discover` lists the chats the bot can see
   (flagged when already added) — the Bot API cannot resolve a phone number.
+- **Chats the bot has seen are remembered.** The command poller confirms every update it
+  handles, so `getUpdates` stopped listing a chat seconds after that person messaged the
+  bot — "Detect new chats" was empty in practice. `channels.remember_chat()` persists the
+  chat on arrival (app config, or `telegram_chats.json`; capped at 50) and
+  `/api/telegram/discover` merges that list with the live queue.
 - **Per-recipient strategy filtering.** Each recipient stores `strategies`
   (`adaptive_trend`, `engulfing_66_sma`, `engulfing_66_sma_5m`, `orb_ema_fno`, `sweep_v2` or
   `"*"`). `channels.matches_strategy()` is applied in `NotificationService._targets()`, and
@@ -24,14 +29,20 @@
   credential file `operator_credentials.txt`); the CLI gained `rename` and `set-admin`.
 
 ### Verification
-- `ruff check .` clean; full suite 706 passed, 0 failed, 2 skipped on the Oracle ARM64 host
-  (Python 3.12) and Python 3.11 in CI.
+- `ruff check .` clean; full suite **710 passed, 0 failed, 2 skipped** on the Oracle ARM64
+  host (Python 3.12). CI green on Python 3.11 and 3.12 (runs `48329319366`, `48329373471`).
 - `tests/test_admin_accounts.py` (31) pins create/patch/reset/delete, the last-admin guard,
   and that a created account gets 403 on all six admin routes while a machine token gets 401.
-- `tests/test_notification_channels.py` extended to 44: per-recipient chat ids, strategy
-  filtering by id and display name, catalogue/registry drift guard, redacted targets.
-- Live: `shaurya` login → `/api/admin/users` 200; a created account → 403 `ADMIN_ONLY` on the
-  admin routes and 200 on `/api/dashboard`.
+- `tests/test_notification_channels.py` extended to 48: per-recipient chat ids, strategy
+  filtering by id and display name, catalogue/registry drift guard, redacted targets, and
+  remembered-chat discovery with and without an existing recipient.
+- Live: `shaurya` login → `/api/admin/users` 200; a created account (`qa_viewer`) → 403
+  `ADMIN_ONLY` on `/api/admin/users`, `POST /api/notifications`, `POST /api/auth/password`
+  and `DELETE /api/admin/users/shaurya`, while `GET /api/dashboard` → 200. A machine token →
+  401 on both admin routes and 200 on `/api/dashboard`.
+- Live F&O job through the dashboard API (NIFTY 9:20 short straddle, 2026-04-01→2026-07-02,
+  capital ₹500,000): `COMPLETED` — 49 days, 98 legs, 7 atomic rejections, net −₹18,479.37,
+  `reconciles: true`, `settlement_rule=LAST_REGULAR_SESSION_BAR_CLOSE`, `is_proxy: true`.
 
 ---
 
