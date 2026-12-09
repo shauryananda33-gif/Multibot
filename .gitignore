@@ -24,6 +24,8 @@ bot_settings.json.tmp
 # same reason as bot_settings.json.
 notification_channels.json
 notification_channels.json.tmp
+telegram_chats.json
+telegram_chats.json.tmp
 notification_summary_state.json
 notification_summary_state.json.tmp
 # Playwright CLI output (may contain credentials)
