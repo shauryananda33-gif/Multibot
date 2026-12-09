@@ -1,3 +1,35 @@
+## 2026-12-09 (Session 9) — Chart Tab with Bar Replay on the Stored Parquet Dataset
+
+### Summary
+- **New `Chart` tab** (`#page-chart`, nav slot 7) hosting the existing lightweight-charts
+  engine at full height, with a symbol selector (NIFTY/BANKNIFTY/SENSEX), timeframe chips
+  (`1m`..`1w`), spot/option instrument switch, strike step per index, EMA20/SMA50/BB,
+  H-Line drawings, and persistent chart state across tab switches.
+- **Date jump and forward paging.** `GET /api/chart/candles` gained `date=YYYY-MM-DD`
+  (end the window at a trading day) and `after_ts` (page forward for replay). `before_ts`
+  and `after_ts` are mutually exclusive — a request with both is a 400. `query_chart_candles`
+  now returns `direction`, `next_cursor_after`, `has_more_after` and `anchor_date`.
+- **Bar replay finished.** Play/pause, single step, speed (0.1s/0.25s/0.5s/1s) and Reset;
+  replay starts mid-buffer, keeps the last ~90 bars in view, and pages forward from the
+  stored dataset when it reaches the end of the loaded buffer instead of silently stopping.
+- **Every chart error is explained.** 401 (session expired), 403, 404 (contract not in the
+  dataset), 422 (time-contract rejection with `remediation_hint`), 502/503/504 and a failed
+  `fetch` all produce a specific notice; a failed load clears the canvas rather than leaving
+  stale bars, and a missing chart engine renders a visible message instead of a blank box.
+- Charts still read only the stored Parquet dataset — no broker or market-data API, no
+  synthetic bars. Asset token bumped to `3.6.0.20261209.3`.
+
+### Verification
+- `ruff check .` clean; full suite green on Python 3.12 (ARM64) and 3.11/3.12 in CI.
+- `tests/test_chart_api_pagination.py` extended with date-anchor, forward-cursor, last-page,
+  mutual-exclusion, missing-contract and malformed-parameter tests (13 total).
+- `tests/test_dashboard_ui.py` pins the Chart page, its hosts, replay controls and that the
+  charting path contains no live-feed integration.
+- Real dataset: `date=2026-04-28` returns the 5m window ending 15:29 IST; forward paging from
+  its last bar continues into 2026-04-29; `NIFTY 24000CE 2026-04-28` loads 3 bars.
+
+---
+
 ## 2026-12-09 (Session 8) — Owner-Managed Accounts & Per-Recipient Telegram Alerts
 
 ### Summary

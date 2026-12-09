@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
+import pytest
 
 import main
 from nse_data.catalog import get_data_audit_summary, query_chart_candles
@@ -327,3 +328,175 @@ def test_query_chart_candles_dedup_conflicts_contracts_agg_and_pagination(tmp_pa
         tf="1m", limit=5, fno_dir=str(fdir),
     )
     assert len(ce_241["candles"]) == 1 and ce_241["candles"][0]["close"] == 56.0 and ce_241["candles"][0]["volume"] == 90
+
+
+
+# ---------------------------------------------------------------------------
+# Chart tab: date jump and forward paging (bar replay)
+#
+# The chart tab loads the newest bars, but replay and "jump to date" need two
+# more directions: end the window at an arbitrary trading day, and continue
+# forward from the newest loaded bar. Both must stay inside the 09:15-15:29 IST
+# session and never invent bars outside the stored dataset.
+# ---------------------------------------------------------------------------
+
+def test_anchor_date_ends_the_window_at_that_trading_day(tmp_path):
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
+    ist = timezone(timedelta(hours=5, minutes=30))
+
+    d = query_chart_candles(symbol="NIFTY", tf="1h", limit=5, anchor_date="2026-06-05",
+                            fno_dir=fno_dir, catalog_path=cat_path)
+    assert d["ok"] is True
+    assert d["anchor_date"] == "2026-06-05"
+    assert d["direction"] == "backward"
+    assert d["count"] == 5
+    assert d["has_more_after"] is True, "bars after the anchor exist and replay must be able to reach them"
+    last = datetime.fromtimestamp(d["candles"][-1]["time"], tz=ist)
+    assert last.strftime("%Y-%m-%d") == "2026-06-05"
+    assert last.strftime("%H:%M") in ("14:15", "15:15")
+    for c in d["candles"]:
+        assert datetime.fromtimestamp(c["time"], tz=ist).strftime("%Y-%m-%d") <= "2026-06-05"
+
+
+def test_forward_cursor_returns_newer_bars_in_ascending_order(tmp_path):
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
+
+    d = query_chart_candles(symbol="NIFTY", tf="1h", limit=4, anchor_date="2026-06-03",
+                            fno_dir=fno_dir, catalog_path=cat_path)
+    cursor = d["next_cursor_after"]
+
+    fwd = query_chart_candles(symbol="NIFTY", tf="1h", limit=4, after_ts=cursor,
+                              fno_dir=fno_dir, catalog_path=cat_path)
+    assert fwd["direction"] == "forward"
+    times = [c["time"] for c in fwd["candles"]]
+    assert times == sorted(times), "forward bars must arrive oldest-first for setData/slice replay"
+    assert times[0] > cursor, "after_ts is exclusive, so replay never re-sends the painted bar"
+
+
+def test_the_last_page_forward_reports_that_it_is_the_last_page(tmp_path):
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
+    d = query_chart_candles(symbol="NIFTY", tf="1d", limit=2, fno_dir=fno_dir, catalog_path=cat_path)
+    assert d["has_more_after"] is False, "the newest page cannot have newer bars"
+
+    fwd = query_chart_candles(symbol="NIFTY", tf="1d", limit=500, after_ts=d["next_cursor_after"],
+                              fno_dir=fno_dir, catalog_path=cat_path)
+    assert fwd["candles"] == []
+    assert fwd["has_more"] is False
+    assert fwd["next_cursor"] is None
+
+
+def test_ambiguous_and_malformed_cursors_are_refused(tmp_path):
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        query_chart_candles(symbol="NIFTY", tf="5m", before_ts=1, after_ts=2,
+                            fno_dir=fno_dir, catalog_path=cat_path)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        query_chart_candles(symbol="NIFTY", tf="5m", anchor_date="05-06-2026",
+                            fno_dir=fno_dir, catalog_path=cat_path)
+
+
+def test_an_absent_option_file_fails_loudly(tmp_path):
+    fno_dir, cat_path = _make_chart_fixture(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        query_chart_candles(symbol="NIFTY", instrument_type="option", tf="5m",
+                            expiry="2026-12-31", strike=25000, option_type="CE",
+                            fno_dir=fno_dir, catalog_path=cat_path)
+
+
+def test_the_http_route_rejects_a_malformed_date_without_touching_data(monkeypatch):
+    monkeypatch.setenv("ADMIN_API_TOKEN", "chart-tok")
+    app = main.build_app()
+    captured = {}
+
+    def start(status, headers):
+        captured["status"] = status
+
+    env = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=5m&date=05-06-2026",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "HTTP_AUTHORIZATION": "Bearer chart-tok",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body = json.loads(b"".join(app(env, start)))
+    assert captured["status"].startswith("400")
+    assert "YYYY-MM-DD" in body["error"]
+
+
+def test_the_http_route_rejects_a_non_numeric_after_ts(monkeypatch):
+    monkeypatch.setenv("ADMIN_API_TOKEN", "chart-tok")
+    app = main.build_app()
+    captured = {}
+
+    def start(status, headers):
+        captured["status"] = status
+
+    env = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=5m&after_ts=yesterday",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "HTTP_AUTHORIZATION": "Bearer chart-tok",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body = json.loads(b"".join(app(env, start)))
+    assert captured["status"].startswith("400")
+    assert body["ok"] is False
+
+
+def test_a_dataset_read_failure_is_a_500_not_a_bad_request(monkeypatch):
+    """A broken Parquet or busy DuckDB must not be reported as a typo in the URL."""
+    import nse_data.catalog as catalog
+
+    monkeypatch.setenv("ADMIN_API_TOKEN", "chart-tok")
+
+    def boom(**kwargs):
+        raise RuntimeError("Parquet file is corrupt")
+
+    monkeypatch.setattr(catalog, "query_chart_candles", boom)
+    app = main.build_app()
+    captured = {}
+
+    def start(status, headers):
+        captured["status"] = status
+
+    env = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=5m",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "HTTP_AUTHORIZATION": "Bearer chart-tok",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body = json.loads(b"".join(app(env, start)))
+    assert captured["status"].startswith("500")
+    assert body["code"] == "CHART_DATA_ERROR"
+
+
+def test_a_bad_parameter_is_still_a_400(monkeypatch):
+    import nse_data.catalog as catalog
+
+    monkeypatch.setenv("ADMIN_API_TOKEN", "chart-tok")
+
+    def bad(**kwargs):
+        raise ValueError("Unsupported timeframe: 7m")
+
+    monkeypatch.setattr(catalog, "query_chart_candles", bad)
+    app = main.build_app()
+    captured = {}
+
+    def start(status, headers):
+        captured["status"] = status
+
+    env = {
+        "PATH_INFO": "/api/chart/candles",
+        "QUERY_STRING": "symbol=NIFTY&tf=7m",
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "localhost:10000",
+        "HTTP_AUTHORIZATION": "Bearer chart-tok",
+        "wsgi.input": io.BytesIO(b""),
+    }
+    body = json.loads(b"".join(app(env, start)))
+    assert captured["status"].startswith("400")
+    assert "7m" in body["error"]

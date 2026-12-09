@@ -71,3 +71,34 @@ def test_overview_keeps_directional_signals_visible_for_24_hours():
     assert "const recentSignals = sigs.filter" in APP
     assert "No signals in the last 24 hours" in APP
     assert "Visible for 24h" in HTML
+
+
+def test_chart_tab_ships_a_replay_workstation_on_stored_parquet():
+    """The Chart tab is a first-class page, not a widget buried in Builder."""
+    assert 'data-page="chart"' in HTML
+    assert 'id="page-chart"' in HTML
+    for ident in ("chartWrap", "chartTools", "chartMeta", "chartWhy", "chartReloadBtn"):
+        assert f'id="{ident}"' in HTML
+    assert 'src="/chart_terminal.js?v=' in HTML
+    assert "initChartTab" in APP and "showSymbol: true" in APP
+
+
+def test_chart_replay_reads_only_the_stored_dataset():
+    terminal = (ROOT / "static" / "chart_terminal.js").read_text(encoding="utf-8")
+    # Controls an operator needs: symbol, timeframe, date jump, replay speed/reset.
+    for fragment in ("showSymbol", "after_ts", "before_ts", "_repSpeed", "_repReset",
+                     "_date", "_go", "/api/chart/candles"):
+        assert fragment in terminal, f"chart terminal is missing {fragment}"
+    # No live feed, broker SDK or scraping in the charting path.
+    lowered = terminal.lower()
+    for forbidden in ("yfinance", "websocket", "wss://", "openalgo", "nseindia.com"):
+        assert forbidden not in lowered
+
+
+def test_chart_errors_are_explained_rather_than_swallowed():
+    terminal = (ROOT / "static" / "chart_terminal.js").read_text(encoding="utf-8")
+    assert "explainError" in terminal
+    for status in ("401", "403", "404", "422", "503"):
+        assert f"status === {status}" in terminal, f"chart does not translate HTTP {status}"
+    # A failed load must clear the canvas instead of leaving stale bars behind.
+    assert "renderBuffer([], false)" in terminal

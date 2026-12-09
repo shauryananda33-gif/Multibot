@@ -1564,18 +1564,27 @@ def build_app():
                 before_raw=query.get("before_ts",[None])[0]
                 before_ts=int(before_raw) if before_raw not in (None,"") else None
                 limit=int(query.get("limit",["500"])[0])
+                after_raw=query.get("after_ts",[None])[0]
+                after_ts=int(after_raw) if after_raw not in (None,"") else None
+                anchor_date=(query.get("date",[None])[0] or "").strip() or None
                 expiry=query.get("expiry",[None])[0]
                 strike_raw=query.get("strike",[None])[0]
                 strike=int(strike_raw) if strike_raw not in (None,"") else None
                 otype=query.get("option_type",[None])[0]
-                out=query_chart_candles(symbol=sym,instrument_type=itype,tf=tf,before_ts=before_ts,limit=limit,expiry=expiry,strike=strike,option_type=otype)
+                out=query_chart_candles(symbol=sym,instrument_type=itype,tf=tf,before_ts=before_ts,after_ts=after_ts,anchor_date=anchor_date,limit=limit,expiry=expiry,strike=strike,option_type=otype)
                 return _json_response(start,out,env=env)
             except TemporalContractError as exc:
                 return _json_response(start,{"ok":False,"code":exc.code,"error":str(exc),"column_type":exc.column_type,"is_tz_aware":exc.is_tz_aware,"remediation_hint":exc.remediation_hint},"422 Unprocessable Entity",env=env)
             except FileNotFoundError as exc:
-                return _json_response(start,{"ok":False,"error":str(exc)},"404 Not Found",env=env)
-            except Exception as exc:
+                return _json_response(start,{"ok":False,"code":"CONTRACT_NOT_FOUND","error":str(exc)},"404 Not Found",env=env)
+            except ValueError as exc:
+                # Bad symbol/timeframe/strike/cursor: the caller can fix the request.
                 return _json_response(start,{"ok":False,"error":str(exc)},"400 Bad Request",env=env)
+            except Exception as exc:
+                # A Parquet read failure or a DuckDB error is the server's problem, not
+                # a malformed request; a 400 would send the operator hunting for a typo.
+                logger.exception("Chart data query failed")
+                return _json_response(start,{"ok":False,"code":"CHART_DATA_ERROR","error":f"Chart data could not be read: {exc}"},"500 Internal Server Error",env=env)
         if path=="/api/fno/data-audit":
             guard=_config_endpoint_guard(env,start)
             if guard is not None: return guard

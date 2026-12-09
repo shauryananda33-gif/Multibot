@@ -116,7 +116,7 @@ def test_static_html_is_never_cached():
         assert captured["headers"]["Cache-Control"] == "no-store"
         if page == "/":
             # The dashboard references every asset with the current build token.
-            assert f"v={release_notes.APP_VERSION}.20261209.2" in body.decode("utf-8")
+            assert f"v={release_notes.APP_VERSION}.20261209.3" in body.decode("utf-8")
         assert body
 
 

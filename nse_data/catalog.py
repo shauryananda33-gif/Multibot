@@ -408,6 +408,8 @@ def query_chart_candles(
     instrument_type: str = "spot",
     tf: str = "5m",
     before_ts: int | None = None,
+    after_ts: int | None = None,
+    anchor_date: str | None = None,
     limit: int = 500,
     expiry: str | None = None,
     strike: int | None = None,
@@ -416,7 +418,13 @@ def query_chart_candles(
     catalog_path: str | Path | None = None,
     naive_convention: SourceTimeConvention | None = None,
 ) -> dict[str, Any]:
-    """Query NSE 09:15-15:29 IST-session OHLCV+OI candles with UTC epoch cursor pagination."""
+    """Query NSE 09:15-15:29 IST-session OHLCV+OI candles with UTC epoch cursor pagination.
+
+    `before_ts` pages backwards (older bars, the default view); `after_ts` pages
+    forwards (newer bars, used by bar replay); `anchor_date` ends the window at that
+    trading day so the chart can jump to a historical date. The two cursors are
+    mutually exclusive -- a request that sends both is ambiguous, not merged.
+    """
     sym = symbol.strip().upper()
     if sym not in SUPPORTED_SYMBOLS:
         raise ValueError(f"Unsupported symbol: {symbol}")
@@ -430,6 +438,13 @@ def query_chart_candles(
     tf_sec = TIMEFRAME_SECONDS[tf_key]
     lim = max(1, min(int(limit), 1000))
     fdir = Path(fno_dir) if fno_dir else default_fno_dir()
+
+    if before_ts is not None and after_ts is not None:
+        raise ValueError("before_ts and after_ts are mutually exclusive")
+    anchor = str(anchor_date or "").strip() or None
+    if anchor is not None and not _SAFE_DATE_RE.match(anchor):
+        raise ValueError("date must be YYYY-MM-DD")
+    forward = after_ts is not None
 
     if itype == "spot":
         parquet_path = fdir / "index" / f"{sym}.parquet"
@@ -543,10 +558,24 @@ def query_chart_candles(
             group_clause = "GROUP BY 1"
             bucket_select = f"({day_open_epoch} + FLOOR(GREATEST(0, {ts_epoch} - {day_open_epoch}) / {tf_sec})::BIGINT * {tf_sec}) AS bucket_ts"
 
-        cursor_clause = "WHERE bucket_ts < ?" if before_ts is not None else ""
+        if forward:
+            cursor_clause = "WHERE bucket_ts > ?"
+            order_clause = "ORDER BY bucket_ts ASC"
+        elif before_ts is not None:
+            cursor_clause = "WHERE bucket_ts < ?"
+            order_clause = "ORDER BY bucket_ts DESC"
+        else:
+            cursor_clause = ""
+            order_clause = "ORDER BY bucket_ts DESC"
+        anchor_clause = "\n                  AND CAST(trading_day AS DATE) <= ?" if anchor else ""
+
         all_params = list(params)
+        if anchor:
+            all_params.append(anchor)
         if before_ts is not None:
             all_params.append(int(before_ts))
+        elif after_ts is not None:
+            all_params.append(int(after_ts))
         all_params.append(lim + 1)
 
         sql = f"""
@@ -554,7 +583,7 @@ def query_chart_candles(
             dedup AS (
                 SELECT *
                 FROM classified
-                WHERE day_matches AND in_reg_session
+                WHERE day_matches AND in_reg_session{anchor_clause}
                 QUALIFY ROW_NUMBER() OVER (
                     PARTITION BY {partition_cols}
                     ORDER BY COALESCE(volume, -1) DESC,
@@ -576,7 +605,7 @@ def query_chart_candles(
             SELECT bucket_ts, open_px, high_px, low_px, close_px, vol_sum, oi_last
             FROM agg
             {cursor_clause}
-            ORDER BY bucket_ts DESC
+            {order_clause}
             LIMIT ?
         """
         rows = con.execute(sql, all_params).fetchall()
@@ -596,7 +625,8 @@ def query_chart_candles(
 
     has_more = len(rows) > lim
     sliced = rows[:lim]
-    sliced.reverse()  # ascending chronological order
+    if not forward:
+        sliced.reverse()  # ascending chronological order
 
     candles = [
         {
@@ -610,7 +640,10 @@ def query_chart_candles(
         }
         for r in sliced
     ]
-    next_cursor = candles[0]["time"] if (has_more and candles) else None
+    next_cursor = (
+        candles[-1]["time"] if forward else candles[0]["time"]
+    ) if (has_more and candles) else None
+    next_cursor_after = candles[-1]["time"] if candles else None
 
     return {
         "ok": True,
@@ -624,6 +657,12 @@ def query_chart_candles(
         "count": len(candles),
         "has_more": has_more,
         "next_cursor": next_cursor,
+        "direction": "forward" if forward else "backward",
+        "next_cursor_after": next_cursor_after,
+        # A date-anchored window is not the newest data, so newer bars may exist;
+        # the client keeps paging forward until a chunk comes back empty.
+        "has_more_after": has_more if forward else bool(anchor),
+        "anchor_date": anchor,
         "session_anchor": "09:15:00+05:30",
         "time_contract": {
             "source_convention": tcontract.convention.value,

@@ -83,13 +83,14 @@ function applyPrefs() {
 }
 
 function setPage(p) {
-  const valid = ["overview", "signals", "history", "calendar", "backtest", "builder", "openalgo", "tools"].includes(p) ? p : "overview";
+  const valid = ["overview", "signals", "history", "calendar", "backtest", "builder", "chart", "openalgo", "tools"].includes(p) ? p : "overview";
   state.page = valid;
   $$(".page").forEach((el) => el.classList.toggle("active", el.id === `page-${valid}`));
   $$(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === valid));
   if (location.hash !== `#${valid}`) history.replaceState(null, "", `#${valid}`);
   if (valid === "calendar" && !state.calendar) loadCalendar();
   if (valid === "builder" && !state.builderInit) initBuilder();
+  if (valid === "chart" && !state.chartInit) initChartTab();
   if (valid === "openalgo" && !state.oaInit) initOpenAlgoTab();
   if ((valid === "tools" || valid === "backtest") && !state.settings) loadTools();
 }
@@ -891,7 +892,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("whatsNewBackdrop").onclick = (e) => { if (e.target.id === "whatsNewBackdrop") $("whatsNewBackdrop").hidden = true; };
 
   const initial = location.hash.replace("#", "");
-  if (["overview", "signals", "history", "calendar", "tools"].includes(initial)) setPage(initial);
+  if (["overview", "signals", "history", "calendar", "backtest", "builder", "chart", "openalgo", "tools"].includes(initial)) setPage(initial);
   window.addEventListener("hashchange", () => setPage(location.hash.replace("#", "")));
 
   loadDashboard();
@@ -1150,6 +1151,26 @@ async function runBuilderTest() {
   }
 }
 
+
+function initChartTab() {
+  state.chartInit = true;
+  const wrap = document.getElementById("chartWrap");
+  const why = document.getElementById("chartWhy");
+  if (!wrap || !window.renderNseChartTerminal) {
+    if (why) {
+      why.dataset.kind = "data";
+      why.textContent = "Chart terminal script did not load. Reload the page.";
+    }
+    return;
+  }
+  window.renderNseChartTerminal({
+    wrapId: "chartWrap", metaId: "chartMeta", toolsId: "chartTools", whyId: "chartWhy",
+    symbol: "NIFTY", showSymbol: true,
+    height: Math.max(420, Math.min(820, window.innerHeight - 320)),
+  });
+  const reload = document.getElementById("chartReloadBtn");
+  if (reload) reload.onclick = () => initChartTab();
+}
 
 function initOpenAlgoTab() {
   state.oaInit = true;

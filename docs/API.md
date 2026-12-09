@@ -853,7 +853,17 @@ liveness/keepalive endpoint, not a database-readiness probe.
 - `static/app-icon.svg`
 - `/chart_terminal.js`: NSE spot & option contract chart workstation with cursor pagination, replay, and local drawings.
 - `static/chart_terminal.js`
-- `GET /api/chart/candles`: Same-origin read-only NSE `09:15 IST`-aligned spot & option contract candles (`before_ts` cursor, `limit <= 1000`).
+- `GET /api/chart/candles`: Same-origin read-only NSE `09:15-15:29 IST`-aligned spot & option
+  contract candles. Parameters: `symbol` (NIFTY/BANKNIFTY/SENSEX), `instrument_type`
+  (`spot`|`option`), `tf` (`1m`..`1w`), `limit <= 1000`, and exactly one optional cursor —
+  `before_ts` (older bars, the default view), `after_ts` (newer bars, used by bar replay) or
+  `date=YYYY-MM-DD` (end the window at that trading day, for "jump to date"). Sending
+  `before_ts` and `after_ts` together is a **400**, not a merge. The response carries
+  `direction`, `next_cursor`, `next_cursor_after`, `has_more`, `has_more_after`,
+  `anchor_date`, `dedup_audit` and `provenance`. Option charts also require `expiry`,
+  `strike` and `option_type`; a contract that is not in the dataset raises **404**.
+  The **Chart** tab (`/dashboard#chart`, `static/chart_terminal.js`) renders this endpoint
+  only — no broker, market-data API or web socket is involved.
 - `GET /api/fno/data-audit`: Same-origin read-only DuckDB/Parquet dataset provenance (`CC-BY-NC-4.0`, `NON_COMMERCIAL_RESTRICTED`), coverage, and quality audit.
 - `GET /api/fno/contracts`: Same-origin read-only expiry manifest lookup by symbol.
 - `POST /api/fno/jobs`, `GET /api/fno/jobs/<id>` & `DELETE /api/fno/jobs/<id>`: Authenticated (`ADMIN_API_TOKEN` **or** a per-account token from `MULTIBOT_API_TOKENS`), bounded background F&O backtest job submission, status polling and cancellation. Jobs are owned by the submitting account (`owner_account_id`); cross-account reads and cancellations return `403 FORBIDDEN`, unknown jobs return `404`. `DELETE` on a terminal job returns its actual status with `cancelled: false`.
