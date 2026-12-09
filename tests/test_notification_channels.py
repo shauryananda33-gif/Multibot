@@ -642,3 +642,89 @@ def test_the_reader_is_offered_the_strategy_catalogue_but_no_chat_ids(channel_fi
     ]
     assert view["channels"][0]["strategies"] == ["sweep_v2"]
     assert "-1001" not in json.dumps(view)
+
+
+# ---------------------------------------------------------------------------
+# Chats the bot has seen
+#
+# The command poller confirms every update it handles, so Telegram's
+# getUpdates stops listing that chat. Without remembering it, "Add recipient"
+# would only work for a person who messaged the bot in the last few seconds.
+# ---------------------------------------------------------------------------
+
+def test_a_chat_that_messages_the_bot_is_remembered(channel_file):
+    channels.remember_chat("111", "Alice", username="alice", ctype="private")
+    channels.remember_chat("-1002", "Ops group", ctype="supergroup")
+    channels.remember_chat("111", "Alice B", username="alice", ctype="private")
+
+    rows = channels.known_chats()
+    assert [row["chat_id"] for row in rows] == ["111", "-1002"]
+    assert rows[0] == {
+        "chat_id": "111", "name": "Alice B", "username": "alice", "type": "private",
+    }
+
+
+def test_a_remembered_chat_survives_a_restart(channel_file):
+    channels.remember_chat("111", "Alice")
+
+    written = json.loads((channel_file.parent / "telegram_chats.json").read_text(encoding="utf-8"))
+    assert written["chats"][0]["chat_id"] == "111"
+
+
+def test_discover_returns_a_chat_the_poller_already_consumed(channel_file, monkeypatch):
+    channels.remember_chat("111", "Alice")
+    import main
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    body = json.dumps({"ok": True, "result": []}).encode()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return body
+
+    monkeypatch.setattr(main.request, "urlopen", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(main, "channels", channels)
+    seen = {}
+
+    def start(status, headers):
+        seen["status"] = status
+
+    payload = json.loads(b"".join(
+        main._telegram_discover_response({"HTTP_HOST": "example.test"}, start)
+    ))
+    assert seen["status"] == "200 OK"
+    assert [chat["chat_id"] for chat in payload["chats"]] == ["111"]
+    assert payload["chats"][0]["already_added"] is False
+
+
+def test_discover_marks_a_recipient_that_is_already_configured(channel_file, monkeypatch):
+    channels.save({"channels": [telegram("alice", "111")]})
+    channels.remember_chat("111", "Alice")
+    import main
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    body = json.dumps({"ok": True, "result": []}).encode()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return body
+
+    monkeypatch.setattr(main.request, "urlopen", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(main, "channels", channels)
+
+    payload = json.loads(b"".join(
+        main._telegram_discover_response({"HTTP_HOST": "example.test"}, lambda *a: None)
+    ))
+    assert payload["chats"][0]["already_added"] is True

@@ -172,6 +172,77 @@ def matches_strategy(channel: dict, strategy: str | None) -> bool:
     return resolved in wanted
 
 
+# ---------------------------------------------------------------------------
+# Chats that have spoken to the bot
+#
+# A bot cannot look up a phone number, and the command poller confirms (and so
+# consumes) every update it handles -- after which getUpdates no longer lists
+# the chat. Remembering each chat as its message arrives is what lets the owner
+# add a second recipient a day later, instead of having to catch /start live.
+# ---------------------------------------------------------------------------
+
+_CHATS_KEY = "telegram_known_chats"
+_MAX_KNOWN_CHATS = 50
+
+
+def _known_chats_path() -> str:
+    head, _ = os.path.split(channels_path())
+    return os.path.join(head or ".", "telegram_chats.json")
+
+
+def known_chats() -> list[dict]:
+    """Every chat id this deployment has seen, newest first."""
+    rows = None
+    if _DATABASE is not None:
+        stored = _DATABASE.load_app_config(_CHATS_KEY)
+        if isinstance(stored, dict):
+            rows = stored.get("chats")
+    else:
+        try:
+            with open(_known_chats_path(), encoding="utf-8") as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                rows = loaded.get("chats")
+        except (OSError, ValueError):
+            rows = None
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict) or not str(row.get("chat_id") or "").strip():
+            continue
+        chat_id = str(row["chat_id"]).strip()
+        out.append({
+            "chat_id": chat_id,
+            "name": str(row.get("name") or chat_id),
+            "username": str(row.get("username") or ""),
+            "type": str(row.get("type") or ""),
+        })
+    return out[:_MAX_KNOWN_CHATS]
+
+
+def remember_chat(chat_id, name="", *, username="", ctype="") -> list[dict]:
+    """Record a chat that spoke to the bot. Never raises on a write failure."""
+    text = str(chat_id or "").strip()
+    if not text:
+        return known_chats()
+    rows = [row for row in known_chats() if row["chat_id"] != text]
+    rows.insert(0, {
+        "chat_id": text,
+        "name": str(name or username or text),
+        "username": str(username or ""),
+        "type": str(ctype or ""),
+    })
+    rows = rows[:_MAX_KNOWN_CHATS]
+    payload = {"chats": rows}
+    try:
+        if _DATABASE is not None:
+            _DATABASE.save_app_config(_CHATS_KEY, payload)
+        else:
+            _write(_known_chats_path(), payload)
+    except Exception as exc:  # a full disk must not break command handling
+        logger.warning("Could not record telegram chat %s: %s", text, exc)
+    return rows
+
+
 def normalize(payload) -> list[dict]:
     """Validate an incoming document and return it in canonical shape."""
     raw = payload.get("channels") if isinstance(payload, dict) else payload
@@ -416,6 +487,7 @@ def send(channel: dict, message: TelegramMessage, kind: str, *, timeout: int = 1
 __all__ = [
     "EVENT_KINDS", "CHANNEL_TYPES", "STRATEGY_CATALOGUE", "STRATEGY_IDS",
     "ALL_STRATEGIES", "strategy_id", "matches_strategy", "telegram_config",
+    "known_chats", "remember_chat",
     "default_channels", "normalize", "load", "save", "reset", "state", "find",
     "send", "payload_for",
 ]

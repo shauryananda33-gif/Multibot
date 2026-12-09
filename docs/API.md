@@ -748,8 +748,10 @@ subscribed to that event.
 **Telegram recipients are added by chat id**, or discovered by having the person
 message the bot and then calling `POST /api/telegram/discover
 {"action":"getUpdates"}` (owner-only), which returns the chats seen by the bot and
-flags the ones already added. The Bot API cannot resolve a phone number, so there is
-no "add by mobile number" option.
+flags the ones already added. Chats are remembered the first time they speak to the
+bot (the command poller consumes each update, so getUpdates alone would stop listing
+them), and the list survives a restart in `telegram_chats.json`. The Bot API cannot
+resolve a phone number, so there is no "add by mobile number" option.
 
 **A blank target or secret means "keep what is stored"**, because the read path
 cannot return one. Removing a channel is the only way to erase an address;

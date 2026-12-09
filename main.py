@@ -1293,7 +1293,7 @@ def _telegram_discover_response(env,start):
         return _json_response(start,{"ok":False,"error":f"Telegram rejected the request: {exc}"},"502 Bad Gateway",env=env)
     if not payload.get("ok"):
         return _json_response(start,{"ok":False,"error":payload.get("description") or "Telegram returned an error."},"502 Bad Gateway",env=env)
-    found: dict[str, dict] = {}
+    found: dict[str, dict] = {row["chat_id"]: dict(row) for row in channels.known_chats()}
     for update in payload.get("result") or []:
         message = update.get("message") or update.get("channel_post") or update.get("edited_message") or {}
         chat = message.get("chat") or {}
@@ -1781,7 +1781,23 @@ def _process_telegram_update(update):
     if not DB.claim_telegram_update(update_id, received_at):
         return False
     message = update.get("message", {})
-    chat_id = message.get("chat", {}).get("id")
+    chat = message.get("chat", {}) or {}
+    if chat.get("id") is not None:
+        # The poller confirms (and therefore consumes) this update, so
+        # getUpdates will no longer list this chat when the owner opens
+        # Tools. Remember it here or "Add recipient" only works once.
+        try:
+            channels.remember_chat(
+                chat["id"],
+                " ".join(p for p in (chat.get("first_name"), chat.get("last_name")) if p)
+                or chat.get("title") or chat.get("username") or str(chat["id"]),
+                username=chat.get("username") or "",
+                ctype=chat.get("type") or "",
+            )
+        except Exception as exc:
+            logger.warning("Could not record telegram chat | chat_id=%s error=%s",
+                           chat.get("id"), exc)
+    chat_id = chat.get("id")
     sender_id = message.get("from", {}).get("id")
     admin_ids = {x.strip() for x in os.getenv("ADMIN_USER_IDS", "").split(",") if x.strip()}
     message_text = str(message.get("text", ""))
